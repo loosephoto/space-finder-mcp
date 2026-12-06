@@ -23,7 +23,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_FORECAST, TTL_SHORT, ttl_cache
-from .input_utils import as_float
+from .input_utils import as_float, error_brief
 
 SWPC = "https://services.swpc.noaa.gov"
 UA = {"User-Agent": "space-finder-mcp/0.30 (MCP; NOAA SWPC space weather)"}
@@ -370,7 +370,7 @@ def space_weather_now(kind: str = "all", nasa_reason: str = "") -> CallToolResul
     except Exception as e:                       # 例外をツール外へ漏らさない
         return CallToolResult(
             content=[TextContent(type="text",
-                                 text="NOAA SWPC からも宇宙天気を取得できませんでした: {}".format(str(e)[:150]))],
+                                 text="NOAA SWPC からも宇宙天気を取得できませんでした: {}".format(error_brief(e)))],
             structuredContent={"error": "swpc fetch failed", "source": "NOAA SWPC",
                                "detail": str(e)[:200], "nasa_reason": nasa_reason},
         )
@@ -658,7 +658,7 @@ def space_weather_forecast(limit: int = 10) -> CallToolResult:
     except Exception as e:                       # 例外をツール外へ漏らさない
         return CallToolResult(
             content=[TextContent(type="text",
-                                 text="NOAA SWPC から宇宙天気の予報を取得できませんでした: {}".format(str(e)[:150]))],
+                                 text="NOAA SWPC から宇宙天気の予報を取得できませんでした: {}".format(error_brief(e)))],
             structuredContent={"error": "swpc forecast failed", "source": "NOAA SWPC",
                                "detail": str(e)[:200]},
         )

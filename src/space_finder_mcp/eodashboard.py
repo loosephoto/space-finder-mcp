@@ -21,7 +21,7 @@ import requests
 from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .cache import TTL_DAILY, TTL_HOURLY, disk_cache_path, ttl_cache, is_error_result
-from .input_utils import as_int, json_object
+from .input_utils import as_int, as_list, json_object
 from .img_common import media_link_line
 
 # コレクション定義JSON（GitHub raw）
@@ -99,9 +99,10 @@ def _fetch_collection_list(force: bool = False) -> list[dict]:
     try:
         r = requests.get(TREE_API, headers=UA, timeout=(30, 30))
         r.raise_for_status()
-        tree = r.json().get("tree") or []      # 200 で {"tree": null} が来ることがある
+        tree = as_list(json_object(r).get("tree"))      # 200 で {"tree": null} や非dictが来ることがある
         ids = [t["path"].split("/")[-1][:-5] for t in tree
-               if t["path"].startswith("collections/") and t["path"].endswith(".json")
+               if isinstance(t, dict) and isinstance(t.get("path"), str)
+               and t["path"].startswith("collections/") and t["path"].endswith(".json")
                and "/" not in t["path"].split("collections/")[1][:-5]]
         # 各JSONを並列取得（順序は tree の順を保つ）
         metas: dict = {}

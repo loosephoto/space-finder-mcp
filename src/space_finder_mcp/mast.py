@@ -30,7 +30,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .cache import TTL_FORECAST, ttl_cache, is_error_result
 from .img_common import media_link_line, save_output
-from .input_utils import as_float, as_int, json_object
+from .input_utils import as_float, as_int, error_brief, json_object
 from .name_common import ResolverUnavailable, resolve_object
 
 INVOKE = "https://mast.stsci.edu/api/v0/invoke"
@@ -302,7 +302,7 @@ def mast_observations(object_name: Optional[str] = None, ra: Optional[float] = N
                 content=[TextContent(type="text", text=(
                     "天体名の解決サービス（Sesame/CDS）に接続できませんでした: {}\n"
                     "ra/dec（度）を直接指定するか、時間をおいて再試行してください。")
-                    .format(str(e)[:140]))],
+                    .format(error_brief(e)))],
                 structuredContent={"error": "resolver_unavailable", "object_name": key},
             )
         if hit:

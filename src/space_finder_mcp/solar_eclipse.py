@@ -24,10 +24,11 @@ from typing import Optional
 from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .cache import TTL_DAILY, ttl_cache
+from .ephemeris import EphemerisUnavailable, error_result as _ephemeris_error_result
 from .img_common import (as_image, figure_notes, figure_payload,
                          figure_text_block, load_font, media_link_line,
                          save_output, scale_spec, view_spec)
-from .input_utils import as_float
+from .input_utils import as_float, json_object
 from .name_common import ResolverUnavailable
 from .places import resolve_place as _resolve_place
 
@@ -95,7 +96,7 @@ def _local_tz(lat, lon):
                              "current_weather": "false", "forecast_days": 1},
                      headers={"User-Agent": "space-finder-mcp/0.22 (MCP)"}, timeout=(20, 20))
         rr.raise_for_status()
-        sec = rr.json().get("utc_offset_seconds")
+        sec = json_object(rr).get("utc_offset_seconds")
         if sec is not None:
             off = sec / 3600.0
     except Exception:
@@ -323,12 +324,6 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
     tz = _local_tz(ll[0], ll[1])
     tz_label = _tz_label(tz)
 
-    loader, eph = _load()
-    ts = loader.timescale()
-    from skyfield.api import wgs84
-    site = eph["earth"] + wgs84.latlon(ll[0], ll[1])
-    sun = eph["sun"]; moon = eph["moon"]
-
     dates = []
     date_str = ""
     if date:
@@ -362,6 +357,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
             res = copy.deepcopy(_next_eclipse_search(
                 round(ll[0], 2), round(ll[1], 2),
                 datetime.datetime.now(datetime.timezone.utc).date().isoformat(), days_win, round(float(tz), 2)))
+        except EphemerisUnavailable as _ex:     # 取得手順つきの文面をそのまま返す
+            return _ephemeris_error_result(_ex)
         except Exception as _ex:               # 暦の端に触れたときだけエラー結果へ
             if type(_ex).__name__ != "EphemerisRangeError":
                 raise
@@ -388,6 +385,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
         try:
             ev = copy.deepcopy(_scan_day_cached(
                 round(ll[0], 2), round(ll[1], 2), y, mo, d, round(float(tz), 2)))
+        except EphemerisUnavailable as _ex:     # 取得手順つきの文面をそのまま返す
+            return _ephemeris_error_result(_ex)
         except Exception as _ex:               # 暦の端に触れたときだけエラー結果へ
             if type(_ex).__name__ != "EphemerisRangeError":
                 raise

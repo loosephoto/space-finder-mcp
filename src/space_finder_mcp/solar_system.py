@@ -28,7 +28,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from .cache import TTL_DAILY, ttl_cache
 from .ephemeris import (EphemerisUnavailable as _EphemerisUnavailable,
                         error_result as _ephemeris_error_result)
-from .input_utils import as_float
+from .input_utils import as_float, error_brief
 from .name_common import split_names as _split_object_names
 from .img_common import (figure_notes, figure_payload, figure_text_block, media_link_line,
                          primary_spec, save_output, scale_spec, view_spec)
@@ -788,6 +788,8 @@ def _asteroid_orbit_result(name, when_iso=None):
         loader, _eph = _load()
         ts = loader.timescale()
         t = _resolve_when(when_iso, ts)
+    except _EphemerisUnavailable as e:
+        return _ephemeris_error_result(e)
     except Exception as e:
         msg = "小惑星の軌道図を準備できませんでした（{}）".format(str(e)[:150])
         return CallToolResult(content=[TextContent(type="text", text=msg)],
@@ -861,7 +863,10 @@ def _asteroid_orbit_result(name, when_iso=None):
 def _comet_orbit_result(name, when_iso=None):
     """彗星の軌道面ビュー（figure 注記つき）を返す。"""
     import base64
-    loader, _eph = _load()
+    try:
+        loader, _eph = _load()
+    except _EphemerisUnavailable as e:
+        return _ephemeris_error_result(e)
     ts = loader.timescale()
     t = _resolve_when(when_iso, ts)
     if t is None:
@@ -873,11 +878,11 @@ def _comet_orbit_result(name, when_iso=None):
     try:
         cid, el = _comet_elements(name)
     except (requests.RequestException, ValueError, KeyError) as e:
-        msg = "彗星の軌道要素を取得できませんでした（{}）: {}".format(name, str(e)[:150])
+        msg = "彗星の軌道要素を取得できませんでした（{}）: {}".format(name, error_brief(e))
         if not str(name).isascii():
             msg += "\n" + _comet_unknown_hint(name)
         return CallToolResult(content=[TextContent(type="text", text=msg)],
-                              structuredContent={"error": msg, "query": str(name),
+                              structuredContent={"error": str(e)[:200], "query": str(name),
                                                  "source": "JPL SBDB / Horizons"})
     try:
         if el["typ"] == "horizons":
@@ -890,9 +895,9 @@ def _comet_orbit_result(name, when_iso=None):
         else:
             x, y, z, rr, lon, lat = _kepler_position(el.get("_raw") or el, jd)
     except (requests.RequestException, ValueError, KeyError) as e:
-        msg = "彗星の位置を取得できませんでした（{}）: {}".format(name, str(e)[:150])
+        msg = "彗星の位置を取得できませんでした（{}）: {}".format(name, error_brief(e))
         return CallToolResult(content=[TextContent(type="text", text=msg)],
-                              structuredContent={"error": msg, "query": str(name)})
+                              structuredContent={"error": str(e)[:200], "query": str(name)})
     try:
         img, fig = _render_oblique(body={"cid": cid, "el": el, "pos_xyz": (x, y, z),
                                         "when": tstr, "kind": "comet"})
@@ -948,7 +953,10 @@ def _comet_multi_result(names, when_iso=None):
     1天体の取得・描画に失敗しても他パネルは描き、失敗理由を panels[].error に残す。
     """
     import base64
-    loader, _eph = _load()
+    try:
+        loader, _eph = _load()
+    except _EphemerisUnavailable as e:
+        return _ephemeris_error_result(e)
     ts = loader.timescale()
     t = _resolve_when(when_iso, ts)
     if t is None:

@@ -80,7 +80,7 @@ def tiangong_now() -> CallToolResult:
         )
     except ValueError as e:
         return CallToolResult(
-            content=[TextContent(type="text", text=f"天宮の軌道要素(TLE)を取得できませんでした: {e}")],
+            content=[TextContent(type="text", text=f"天宮の軌道要素(TLE)を取得できませんでした: {error_brief(e)}")],
             structuredContent={"error": str(e), "sources_tried": list(TLE_SOURCE_ORDER),
                                "fallback": fallback_status()},
         )

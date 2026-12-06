@@ -32,7 +32,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_SHORT, ttl_cache
-from .input_utils import as_int
+from .input_utils import as_int, error_brief
 
 BASE = "https://sys.qzss.go.jp/dod/api"
 UA = {"User-Agent": "space-finder-mcp/0.38 (MCP; QZSS archive API)"}
@@ -81,7 +81,7 @@ def _fetch(path: str, params: Optional[dict] = None) -> tuple:
         r = requests.get("{}/{}".format(BASE, path), params=params or {},
                          headers=UA, timeout=TIMEOUT)
     except requests.RequestException as e:
-        return None, "QZSS API に接続できません: {}".format(str(e)[:120])
+        return None, "QZSS API に接続できません: {}".format(error_brief(e))
     if r.status_code != 200:
         return None, "QZSS API が status={} を返しました".format(r.status_code)
     return r.text, None

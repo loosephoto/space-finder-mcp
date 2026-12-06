@@ -9,7 +9,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_SHORT, ttl_cache, is_error_result
-from .input_utils import as_int, error_brief
+from .input_utils import as_int, as_list, error_brief, json_object
 
 LL2 = "https://ll.thespacedevs.com/2.3.0"
 
@@ -78,13 +78,13 @@ def upcoming_launches(limit: int = 5) -> CallToolResult:
                 r.headers.get("Retry-After")))
         r.raise_for_status()
         reset_blocked()                          # 成功したら遮断の記憶を解除する
-        d = r.json()
+        d = json_object(r)
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Launch Library 2 への接続に失敗しました: {error_brief(e)}")],
             structuredContent={"error": str(e), "source": "ll.thespacedevs.com"},
         )
-    rows = d.get("results", [])
+    rows = as_list(d.get("results"))
     if not rows:
         return CallToolResult(
             content=[TextContent(type="text", text="予定されている打ち上げが見つかりませんでした。")],
@@ -149,13 +149,13 @@ def china_launches(limit: int = 8, status: Optional[str] = None) -> CallToolResu
                 r.headers.get("Retry-After")))
         r.raise_for_status()
         reset_blocked()                          # 成功したら遮断の記憶を解除する
-        d = r.json()
+        d = json_object(r)
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Launch Library 2 への接続に失敗しました: {error_brief(e)}")],
             structuredContent={"error": str(e), "source": "ll.thespacedevs.com"},
         )
-    rows = d.get("results", [])
+    rows = as_list(d.get("results"))
     if status:
         st = status.strip().lower()
         rows = [x for x in rows if (x.get("status") or {}).get("name", "").strip().lower() == st]
@@ -225,13 +225,13 @@ def russia_launches(limit: int = 8, status: Optional[str] = None) -> CallToolRes
                 r.headers.get("Retry-After")))
         r.raise_for_status()
         reset_blocked()                          # 成功したら遮断の記憶を解除する
-        d = r.json()
+        d = json_object(r)
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Launch Library 2 への接続に失敗しました: {error_brief(e)}")],
             structuredContent={"error": str(e), "source": "ll.thespacedevs.com"},
         )
-    rows = d.get("results", [])
+    rows = as_list(d.get("results"))
     if status:
         st = status.strip().lower()
         rows = [x for x in rows if (x.get("status") or {}).get("name", "").strip().lower() == st]

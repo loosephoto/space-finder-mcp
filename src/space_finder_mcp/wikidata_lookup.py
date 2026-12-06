@@ -12,7 +12,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_DAILY, ttl_cache, is_empty_result, is_error_result
-from .input_utils import as_int, error_brief
+from .input_utils import as_int, as_list, error_brief, json_object
 
 # Wikidata SPARQL エンドポイント
 SPARQL_ENDPOINT = "https://query.wikidata.org/sparql"
@@ -129,7 +129,8 @@ LIMIT {as_int(limit, 5, 1, 100)}
     try:
         resp = requests.get(SPARQL_ENDPOINT, params={"query": query}, headers=HEADERS, timeout=(30, 30))
         resp.raise_for_status()
-        rows = resp.json().get("results", {}).get("bindings", [])
+        res_obj = json_object(resp).get("results")
+        rows = as_list(res_obj.get("bindings") if isinstance(res_obj, dict) else None)
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Wikidata 問い合わせに失敗しました: {error_brief(e)}")],
@@ -178,10 +179,11 @@ def _resolve_country(name: str) -> Optional[str]:
     try:
         r = requests.get(api, params=params, headers=HEADERS, timeout=(20, 20))
         r.raise_for_status()
-        results = r.json().get("search", [])
+        results = as_list(json_object(r).get("search"))
         # instance of は country(P17) に使える国(Q6256) を優先で取るのは複雑なので先頭候補を返す
         for it in results:
-            return it.get("id")
+            if isinstance(it, dict) and it.get("id"):
+                return it.get("id")
     except requests.RequestException:
         pass
     return None

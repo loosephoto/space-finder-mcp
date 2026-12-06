@@ -16,7 +16,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .cache import TTL_DAILY, TTL_FORECAST, disk_get, ttl_cache
 from .img_common import media_link_line
-from .input_utils import as_int, as_list, error_brief
+from .input_utils import as_int, as_list, error_brief, json_object
 
 # NASA Sounds from Beyond / 各ミッションの「宇宙の音」短尺キュレーション
 # (NASA公式が配布する効果音。ストリーミング/ダウンロード用の直接URL)。
@@ -97,7 +97,7 @@ def _search(q: str, media_type: str, limit: int) -> dict:
         timeout=(25, 25),
     )
     r.raise_for_status()
-    return r.json()
+    return json_object(r)
 
 
 def _search_or_error(q: str, media_type: str, limit: int):
@@ -121,7 +121,7 @@ def _asset_hrefs(nasa_id: str) -> list[str]:
     try:
         r = requests.get(f"{IMAGES_API}/asset/{nasa_id}", headers=UA, timeout=(20, 20))
         r.raise_for_status()
-        return [i.get("href") for i in _items(r.json())
+        return [i.get("href") for i in _items(json_object(r))
                 if isinstance(i, dict) and isinstance(i.get("href"), str)]
     except requests.RequestException:
         return []

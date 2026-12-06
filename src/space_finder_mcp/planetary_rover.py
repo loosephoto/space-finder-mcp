@@ -44,7 +44,7 @@ from .surface_map import (draw_marker, fit_font_for_width, marker_scan_radius,
 from .img_common import (figure_notes, figure_payload, figure_text_block,
                          load_font, media_link_line, primary_spec,
                          save_output, scale_spec, view_spec)
-from .input_utils import as_float, as_int, error_brief
+from .input_utils import as_float, as_int, as_list, error_brief, json_object
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
 # 画像・配布物ホスト（Wikimedia）は短時間の連続取得を制限するので識別可能な UA を付ける
@@ -175,13 +175,18 @@ def _mmgis_waypoint(mid: str) -> Optional[dict]:
     try:
         r = requests.get(url, headers=UA, timeout=(25, 25))
         r.raise_for_status()
-        f = r.json().get("features", [{}])[0].get("properties", {})
+        feats = as_list(json_object(r).get("features"))
+        if not feats or not isinstance(feats[0], dict):
+            return None
+        f = feats[0].get("properties")
+        if not isinstance(f, dict):
+            return None
         return {
             "lat": float(f["lat"]), "lon": float(f["lon"]),
             "sol": f.get("sol"), "dist_km": f.get("dist_km"),
             "rmc": f.get("RMC"), "note": f.get("Note", ""),
         }
-    except (requests.RequestException, KeyError, ValueError) as e:
+    except (requests.RequestException, KeyError, ValueError, TypeError):
         return None
 
 
@@ -191,10 +196,13 @@ def _mmgis_route(mid: str) -> Optional[list]:
     try:
         r = requests.get(url, headers=UA, timeout=(30, 30))
         r.raise_for_status()
-        return [(f["properties"]["lon"], f["properties"]["lat"])
-                for f in r.json().get("features", [])
-                if "lat" in f["properties"] and "lon" in f["properties"]]
-    except (requests.RequestException, KeyError, ValueError):
+        out = []
+        for f in as_list(json_object(r).get("features")):
+            props = f.get("properties") if isinstance(f, dict) else None
+            if isinstance(props, dict) and "lat" in props and "lon" in props:
+                out.append((props["lon"], props["lat"]))
+        return out
+    except (requests.RequestException, KeyError, ValueError, TypeError):
         return None
 
 

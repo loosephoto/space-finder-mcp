@@ -45,7 +45,7 @@ def inpe_collections(limit: int = 30) -> CallToolResult:
     try:
         r = requests.get(f"{STAC}/collections", headers=UA, timeout=(30, 30))
         r.raise_for_status()
-        cols = r.json().get("collections", [])
+        cols = as_list(json_object(r).get("collections"))
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"INPE BDC STAC への接続に失敗しました: {error_brief(e)}")],

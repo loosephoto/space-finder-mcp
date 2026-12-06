@@ -209,7 +209,10 @@ def ensure_de421(path=None):
             pass
     parent = os.path.dirname(dest)
     if parent:
-        os.makedirs(parent, exist_ok=True)
+        try:
+            os.makedirs(parent, exist_ok=True)
+        except OSError as e:
+            raise EphemerisUnavailable(e, dest) from e
 
     contexts = _ca_contexts()
     errors = []

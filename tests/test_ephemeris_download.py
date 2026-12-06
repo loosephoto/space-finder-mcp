@@ -213,6 +213,48 @@ class ServerBoundaryTests(unittest.TestCase):
         self.assertEqual(res.structuredContent["error"], "ephemeris_unavailable")
         self.assertIn("de421.bsp", res.content[0].text)
 
+    def test_all_ephemeris_tools_catch_ephemeris_unavailable(self):
+        """天体暦を使う全ツールが直接呼び出しでも EphemerisUnavailable を漏らさない。"""
+        from unittest import mock
+        from space_finder_mcp import (
+            ground_view,
+            solar_eclipse,
+            solar_system,
+            space_calendar,
+        )
+
+        err = ephemeris.EphemerisUnavailable("offline test")
+
+        with mock.patch.object(ephemeris, "load", side_effect=err):
+            # sky_map_with_satellites (ground_view.sky_ground)
+            r_sky = ground_view.sky_ground(place="東京", when="2026-10-10T12:00:00Z")
+            self.assertEqual(r_sky.structuredContent["error"], "ephemeris_unavailable")
+
+            # solar_eclipse_series（日付指定）
+            r_ecl = solar_eclipse.solar_eclipse_series(place="東京", date="2030-06-01")
+            self.assertEqual(r_ecl.structuredContent["error"], "ephemeris_unavailable")
+
+            # solar_eclipse_series（不正日付は天体暦ロードより前に bad date を返す）
+            r_bad = solar_eclipse.solar_eclipse_series(place="東京", date="2026-02-30")
+            self.assertEqual(r_bad.structuredContent["error"], "bad date")
+
+            # space_calendar（_ensure_coverage 内の _load() でも漏れない）
+            r_cal = space_calendar.space_calendar(year=2026, month=11, place="東京")
+            self.assertEqual(r_cal.structuredContent["error"], "ephemeris_unavailable")
+
+            # solar_system_now（通常 / comet_orbit / asteroid_orbit）
+            r_ss = solar_system.solar_system_now()
+            self.assertEqual(r_ss.structuredContent["error"], "ephemeris_unavailable")
+
+            r_comet = solar_system.solar_system_now(view="comet_orbit", comet="1P")
+            self.assertEqual(r_comet.structuredContent["error"], "ephemeris_unavailable")
+
+            r_multi = solar_system.solar_system_now(view="comet_orbit", comet="1P,2P")
+            self.assertEqual(r_multi.structuredContent["error"], "ephemeris_unavailable")
+
+            r_ast = solar_system.solar_system_now(view="asteroid_orbit", asteroid="Ceres")
+            self.assertEqual(r_ast.structuredContent["error"], "ephemeris_unavailable")
+
 
 if __name__ == "__main__":
     unittest.main()

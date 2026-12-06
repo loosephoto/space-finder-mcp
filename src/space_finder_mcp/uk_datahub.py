@@ -12,7 +12,7 @@ from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_DAILY, TTL_SHORT, ttl_cache, is_empty_result, is_error_result
 from .stac_common import parse_bbox
-from .input_utils import as_int, json_object, error_brief
+from .input_utils import as_int, as_list, json_object, error_brief
 
 STAC = "https://eodatahub.org.uk/api/catalogue/stac"
 UA = {"User-Agent": "space-finder-mcp/0.3 (MCP; UK EO DataHub STAC)"}
@@ -106,7 +106,7 @@ def uk_stac_collections(limit: int = 20) -> CallToolResult:
     try:
         r = requests.get(f"{STAC}/collections", headers=UA, timeout=(30, 30))
         r.raise_for_status()
-        cols = r.json().get("collections", [])
+        cols = as_list(json_object(r).get("collections"))
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"UK EO DataHub への接続に失敗しました: {error_brief(e)}")],

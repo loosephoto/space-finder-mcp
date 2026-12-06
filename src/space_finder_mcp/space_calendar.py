@@ -42,7 +42,7 @@ from . import http_retry
 from .ephemeris import EphemerisUnavailable, error_result
 from .img_common import (figure_notes, figure_payload, figure_text_block, load_font,
                          media_link_line, save_output)
-from .input_utils import as_int, json_object
+from .input_utils import as_int, error_brief, json_array, json_object
 from .launch import blocked_left, blocked_message, note_429, reset_blocked
 from .solar_eclipse import _load, _local_tz, _resolve_place, _tz_label
 
@@ -205,10 +205,10 @@ def _nasa_launch_list():
                                                    "_fields": "id,slug,link,title"},
                            timeout=(10, 30), headers=UA)
         r.raise_for_status()
-        rows = r.json()
+        rows = json_array(r)
     except (requests.RequestException, ValueError) as ex:
         return store.kv_get("nasa_launch_list", None, allow_stale=True) or [], \
-            "NASA の打ち上げリストを取得できませんでした: {}".format(ex)
+            "NASA の打ち上げリストを取得できませんでした: {}".format(error_brief(ex))
     items = [{"title": (x.get("title") or {}).get("rendered") or "", "slug": x.get("slug") or "",
               "link": x.get("link") or ""} for x in rows if isinstance(x, dict)]
     store.kv_put("nasa_launch_list", items)
@@ -633,7 +633,10 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
     if kerr:
         return _err(kerr)
 
-    warnings = _ensure_coverage(year_i, month_i, off)
+    try:
+        warnings = _ensure_coverage(year_i, month_i, off)
+    except EphemerisUnavailable as ex:          # 取得手順つきの文面をそのまま返す
+        return error_result(ex)
     store.prune()
     corr = store.kv_get("corroboration_map_v1", None, allow_stale=True) or {}
     drawn, tray = _assemble(year_i, month_i, off, kinds_set, corr)

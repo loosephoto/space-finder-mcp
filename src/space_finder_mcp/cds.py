@@ -203,7 +203,7 @@ def _resolve_position(object_name, ra, dec) -> tuple:
             return None, None, "", _err(
                 "天体名の解決サービス（Sesame/CDS）に接続できませんでした: {}。"
                 "ネットワークを確認するか、座標（ra, dec）を直接指定してください。"
-                .format(str(e)[:140]),
+                .format(error_brief(e)),
                 {"error": "resolver_unavailable", "object_name": str(object_name)})
         if not hit:
             return None, None, "", _err(
@@ -291,7 +291,7 @@ def object_lookup(object_name: str, neighbors: int = 0,
             return _err(
                 "天体名の解決サービス（Sesame/CDS）に接続できませんでした: {}。"
                 "ネットワークを確認するか、ra/dec（度）を直接指定してください。"
-                .format(str(e)[:140]),
+                .format(error_brief(e)),
                 {"error": "resolver_unavailable", "object_name": name})
         if hit:
             _, rows, err = _simbad_cone(hit["ra_deg"], hit["dec_deg"], 0.05, 12)

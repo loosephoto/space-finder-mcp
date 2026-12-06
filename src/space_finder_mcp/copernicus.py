@@ -14,7 +14,7 @@ from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_DAILY, TTL_SHORT, ttl_cache, is_empty_result, is_error_result
 from .stac_common import expand_datetime, parse_bbox, parse_cloud_cover
-from .input_utils import as_int, json_object, error_brief
+from .input_utils import as_int, as_list, json_object, error_brief
 
 STAC = "https://stac.dataspace.copernicus.eu/v1"
 UA = {"User-Agent": "space-finder-mcp/0.2 (MCP; Copernicus STAC)"}
@@ -33,7 +33,7 @@ COMMON_COLLECTIONS = {
 def _fetch_collections() -> list[dict]:
     r = requests.get(f"{STAC}/collections", headers=UA, timeout=(25, 25))
     r.raise_for_status()
-    return r.json().get("collections", [])
+    return as_list(json_object(r).get("collections"))
 
 
 @ttl_cache(TTL_DAILY, maxsize=32,

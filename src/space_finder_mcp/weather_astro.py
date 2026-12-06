@@ -30,7 +30,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .cache import TTL_DAILY, TTL_FORECAST, ttl_cache, is_error_result
 from .img_common import figure_text_block, media_link_line, save_output
-from .input_utils import as_float, as_int, json_object, error_brief
+from .input_utils import as_float, as_int, as_list, json_object, error_brief
 from .jma_rain import rain_images
 from .name_common import ResolverUnavailable
 
@@ -561,11 +561,12 @@ def _geocode(place: str) -> Optional[dict]:
                              headers=UA, timeout=(20, 20))
             r.raise_for_status()
             reachable = True                     # 応答は返った（＝地名が無い可能性）
-            results = r.json().get("results") or []
-            if results:
+            results = as_list(json_object(r).get("results"))
+            if results and isinstance(results[0], dict):
                 it = results[0]
-                return {"latitude": it["latitude"], "longitude": it["longitude"],
-                        "name": f"{it.get('name')}, {it.get('country')}"}
+                if "latitude" in it and "longitude" in it:
+                    return {"latitude": it["latitude"], "longitude": it["longitude"],
+                            "name": f"{it.get('name')}, {it.get('country')}"}
         except requests.RequestException:
             continue
     # Open-Meteo で解決できなかった地名（施設・複合地名・曖昧な都市）は Nominatim へ

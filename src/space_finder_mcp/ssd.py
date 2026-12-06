@@ -36,7 +36,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_HOURLY, ttl_cache, is_error_result
-from .input_utils import as_float, as_int, json_object
+from .input_utils import as_float, as_int, error_brief, json_object
 
 BASE = "https://ssd-api.jpl.nasa.gov"
 UA = {"User-Agent": "space-finder-mcp/0.33 (MCP; JPL SSD/CNEOS)"}
@@ -493,8 +493,8 @@ def fireball_reports(days: int = 30, min_impact_energy_kt: Optional[float] = Non
         detail = _http_detail(e)
         return _error_result(
             "JPL CNEOS の火球データを取得できませんでした: {}{}".format(
-                str(e)[:150], "（{}）".format(detail) if detail else ""),
-            endpoint="fireball.api", params=params)
+                error_brief(e), "（{}）".format(detail) if detail else ""),
+            endpoint="fireball.api", params=params, detail=str(e)[:200])
     err = _api_error(payload)
     if err:
         return _error_result("火球データの取得に失敗しました: {}".format(err),
@@ -726,8 +726,8 @@ def neo_close_approach(days: int = 7, max_distance_au: float = 0.05, limit: int 
             detail = _http_detail(e)
             return _error_result(
                 "JPL の接近データを取得できませんでした: {}{}".format(
-                    str(e)[:150], "（{}）".format(detail) if detail else ""),
-                endpoint="cad.api", params=params)
+                    error_brief(e), "（{}）".format(detail) if detail else ""),
+                endpoint="cad.api", params=params, detail=str(e)[:200])
         err = _api_error(payload)
         if err:
             return _error_result("接近データの取得に失敗しました: {}".format(err),
@@ -888,8 +888,8 @@ def impact_risk(designation: Optional[str] = None, min_probability: float = 1e-3
                 endpoint="sentry.api", params=params, designation=des)
         return _error_result(
             "JPL Sentry の衝突リスクを取得できませんでした: {}{}".format(
-                str(e)[:150], "（{}）".format(detail) if detail else ""),
-            endpoint="sentry.api", params=params)
+                error_brief(e), "（{}）".format(detail) if detail else ""),
+            endpoint="sentry.api", params=params, detail=str(e)[:200])
     err = _api_error(payload)
     if err:
         return _error_result(

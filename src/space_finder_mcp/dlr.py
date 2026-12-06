@@ -18,7 +18,7 @@ from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_DAILY, TTL_SHORT, ttl_cache, is_empty_result, is_error_result
 from .img_common import media_link_line
-from .input_utils import as_int, json_object, error_brief
+from .input_utils import as_int, as_list, json_object, error_brief
 from .stac_common import parse_bbox, parse_cloud_cover
 
 STAC = "https://geoservice.dlr.de/eoc/ogc/stac/v1"
@@ -73,7 +73,7 @@ def dlr_collections(limit: int = 40) -> CallToolResult:
     try:
         r = requests.get(f"{STAC}/collections", headers=UA, timeout=(30, 30))
         r.raise_for_status()
-        cols = r.json().get("collections", [])
+        cols = as_list(json_object(r).get("collections"))
     except (requests.RequestException, ValueError) as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"DLR EOC STAC への接続に失敗しました: {error_brief(e)}")],

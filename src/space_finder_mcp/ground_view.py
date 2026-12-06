@@ -33,6 +33,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 import base64
 
 from .cache import TTL_DAILY, disk_get, local_appdata, ttl_cache
+from .ephemeris import EphemerisUnavailable, error_result as _ephemeris_error_result
 from .img_common import (figure_notes, figure_payload, figure_text_block, load_font,
                          media_link_line, pixel_near, primary_spec, save_output,
                          scale_spec, symbol_rgb, view_spec)
@@ -1418,7 +1419,10 @@ def sky_ground(place=None, lat=None, lon=None, when=None, span=360.0, az0=0.0,
     lat_v, lon_v = float(ll[0]), float(ll[1])
 
     cat = _star_catalog()
-    ts, eph = _load_ephemeris()
+    try:
+        ts, eph = _load_ephemeris()
+    except EphemerisUnavailable as e:
+        return _ephemeris_error_result(e)
     from skyfield.api import Star, wgs84
     from skyfield import almanac
     t = ts.utc(*when_utc)

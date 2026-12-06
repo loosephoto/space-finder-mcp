@@ -103,7 +103,7 @@ def cadc_observations(object_name: Optional[str] = None,
                     content=[TextContent(type="text", text=(
                         "天体名の解決サービス（Sesame/CDS）に接続できませんでした: {}\n"
                         "ra/dec（度）を直接指定するか、内蔵テーブルの星表名"
-                        "（例 'M104', 'NGC 4594'）で指定してください。").format(str(e)[:140]))],
+                        "（例 'M104', 'NGC 4594'）で指定してください。").format(error_brief(e)))],
                     structuredContent={"error": "resolver_unavailable", "object": object_name},
                 )
             if hit:

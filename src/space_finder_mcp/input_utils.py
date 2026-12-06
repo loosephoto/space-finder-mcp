@@ -109,6 +109,21 @@ def json_object(resp, default=None):
     return {} if default is None else default
 
 
+def json_array(resp, default=None):
+    """HTTP 応答の JSON を list として取り出す（list でなければ default）。
+
+    配列を返す API でも HTTP 200 で HTML エラーページ・`null`・dict が返ることがある。
+    そのまま `for` で回すと JSONDecodeError や TypeError がツール外へ漏れるのを防ぐ。
+    """
+    try:
+        data = resp.json()
+    except Exception:                 # JSON でない本文（HTML 等）
+        return [] if default is None else default
+    if isinstance(data, list):
+        return data
+    return [] if default is None else default
+
+
 def error_brief(exc) -> str:
     """例外（または既に文字列化されたエラー文）を人間向けの短い説明に変える。
 
@@ -165,8 +180,6 @@ def error_brief(exc) -> str:
 
 def _brief_text(text: str, limit: int = 120) -> str:
     """エラー文の表示用整形（1 行目・空白圧縮・HTML の断片化・打ち切り）。"""
-    import re as _re
-
     s = " ".join(str(text).split())
     if not s:
         return "詳細なし"
