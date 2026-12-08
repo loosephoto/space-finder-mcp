@@ -57,11 +57,11 @@ def _disk_read(ttl: float):
     try:
         if time.time() - os.path.getmtime(path) > ttl:
             return None
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             rows = json.load(f)
         if isinstance(rows, list) and rows and all(isinstance(r, dict) and r.get("id") for r in rows):
             return rows
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         pass
     return None
 

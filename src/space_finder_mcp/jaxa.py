@@ -19,7 +19,13 @@ UA = {"User-Agent": "space-finder-mcp/0.2 (MCP; JAXA Earth STAC)"}
 def _get_json(url: str) -> dict:
     r = requests.get(url, headers=UA, timeout=(30, 30))
     r.raise_for_status()
-    return r.json()
+    from .input_utils import json_object
+    data = json_object(r, default=None)
+    if not isinstance(data, dict) or not data:
+        raise requests.RequestException(
+            f"JAXA STAC の応答が JSON オブジェクトではありません (HTTP {r.status_code})"
+        )
+    return data
 
 
 def _child_collections(catalog_url: str = ROOT, depth: int = 0,

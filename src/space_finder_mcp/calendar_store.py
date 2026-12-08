@@ -71,9 +71,9 @@ def _blank() -> dict:
 def load() -> dict:
     """ストアを読む（無い・壊れている場合は空で開始。例外を外へ出さない）。"""
     try:
-        with open(STORE_PATH, "r", encoding="utf-8") as fh:
+        with open(STORE_PATH, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return _blank()
     if not isinstance(data, dict) or data.get("version") != STORE_VERSION:
         return _blank()
@@ -85,14 +85,18 @@ def load() -> dict:
 
 def save(data: dict) -> bool:
     """ストアを原子的に書く（tmp に書いて os.replace）。成功したら True。"""
+    tmp = "{}.{}.{}.tmp".format(STORE_PATH, os.getpid(), threading.get_ident())
     try:
         os.makedirs(os.path.dirname(STORE_PATH) or STORE_DIR, exist_ok=True)
-        tmp = "{}.{}.tmp".format(STORE_PATH, os.getpid())
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp, STORE_PATH)      # 途中書きを見せない
         return True
     except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         return False
 
 

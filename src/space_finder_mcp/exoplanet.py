@@ -65,10 +65,11 @@ def _tap(adql: str) -> tuple:
         detail = " ".join((r.text or "").split())[:160]
         return None, "Exoplanet Archive が status={} を返しました（{}）".format(
             r.status_code, detail or "詳細なし")
-    try:
-        return r.json(), None
-    except ValueError:
+    from .input_utils import _parse_response_json
+    data = _parse_response_json(r)
+    if data is None:
         return None, "Exoplanet Archive の応答が JSON ではありません"
+    return data, None
 
 
 def _name_terms(obj: str) -> list:

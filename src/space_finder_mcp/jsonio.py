@@ -23,7 +23,17 @@ from __future__ import annotations
 import datetime as _dt
 import decimal
 import math
+import re
 from typing import Any
+
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def _clean_str(text: str) -> str:
+    """孤立サロゲートを U+FFFD に置換する（UTF-8 エンコード失敗による応答消失を防ぐ）。"""
+    if text.isascii():
+        return text
+    return _SURROGATE_RE.sub("\ufffd", text) if _SURROGATE_RE.search(text) else text
 
 def _from_numpy(value: Any) -> Any:
     """numpy のスカラー／配列を Python の型へ（numpy を import しない）。"""
@@ -59,8 +69,10 @@ def to_json(value: Any, *, _depth: int = 0) -> Any:
         converted = _from_numpy(value)
         if converted is not _MISS:
             return to_json(converted, _depth=_depth + 1)
-    if value is None or isinstance(value, (str, bool, int)):
+    if value is None or isinstance(value, (bool, int)):
         return value
+    if isinstance(value, str):
+        return _clean_str(value)
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, dict):
@@ -70,10 +82,10 @@ def to_json(value: Any, *, _depth: int = 0) -> Any:
         # よらず同じ結果になるよう str キーを先に置く）
         for k, v in value.items():
             if isinstance(k, str):
-                out[k] = to_json(v, _depth=_depth + 1)
+                out[_clean_str(k)] = to_json(v, _depth=_depth + 1)
         for k, v in value.items():
             if not isinstance(k, str):
-                kk = str(k)
+                kk = _clean_str(str(k))
                 while kk in out:
                     kk = "_" + kk
                 out[kk] = to_json(v, _depth=_depth + 1)
@@ -104,14 +116,19 @@ def is_json_native(value: Any) -> bool:
     """JSON ネイティブだけで構成されているか（ゲート・テスト用の検査）。"""
     if (type(value).__module__ or "").startswith("numpy"):
         return False                      # float64 / str_ は float / str の派生
-    if value is None or isinstance(value, (str, bool)):
+    if value is None or isinstance(value, bool):
         return True
+    if isinstance(value, str):
+        return value.isascii() or not _SURROGATE_RE.search(value)
     if isinstance(value, int):
         return True
     if isinstance(value, float):
         return math.isfinite(value)
     if isinstance(value, dict):
-        return all(isinstance(k, str) and is_json_native(v) for k, v in value.items())
+        return all(
+            isinstance(k, str) and (k.isascii() or not _SURROGATE_RE.search(k)) and is_json_native(v)
+            for k, v in value.items()
+        )
     if isinstance(value, (list, tuple)):
         return all(is_json_native(v) for v in value)
     return False

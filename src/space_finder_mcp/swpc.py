@@ -43,10 +43,14 @@ _G_SCALE_JA = {
 
 
 def _get_json(path: str):
-    """SWPC の JSON エンドポイントを取得する（例外はそのまま伝播）。"""
+    """SWPC の JSON エンドポイントを取得する（例外は RequestException へ正規化）。"""
     r = requests.get(SWPC + path, headers=UA, timeout=(30, 30))
     r.raise_for_status()
-    return r.json()
+    from .input_utils import _parse_response_json
+    data = _parse_response_json(r)
+    if data is None:
+        raise requests.RequestException(f"SWPC の応答が JSON ではありません (HTTP {r.status_code})")
+    return data
 
 
 def _get_text(path: str) -> str:

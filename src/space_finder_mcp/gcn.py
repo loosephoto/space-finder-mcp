@@ -84,8 +84,8 @@ def _list_json(days: int, query: Optional[str], today=None) -> tuple:
     if err:
         return None, 0, err
     try:
-        data = json.loads(text)
-    except ValueError:
+        data = json.loads(text.lstrip("\ufeff"))
+    except (ValueError, RecursionError):
         return None, 0, "json parse failed"
     if not isinstance(data, dict):       # 200 で配列が返ることがある
         return None, 0, "unexpected json shape"

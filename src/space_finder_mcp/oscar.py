@@ -54,7 +54,13 @@ def _fetch_page(page: int) -> dict:
     """OSCAR の衛星一覧を1ページ取得する（1ページ=30件）。"""
     r = requests.get(f"{OSCAR}/satellites", params={"page": page}, headers=UA, timeout=(30, 30))
     r.raise_for_status()
-    return r.json()
+    from .input_utils import json_object
+    data = json_object(r, default=None)
+    if not isinstance(data, dict) or not data:
+        raise requests.RequestException(
+            f"OSCAR の応答が JSON オブジェクトではありません (HTTP {r.status_code})"
+        )
+    return data
 
 
 def _disk_read(ttl: float):
@@ -68,24 +74,28 @@ def _disk_read(ttl: float):
     try:
         if time.time() - os.path.getmtime(path) > ttl:
             return None
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             cat = json.load(f)
         return cat if isinstance(cat, dict) and cat.get("satellites") else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
 
 
 def _disk_write(cat: dict) -> None:
     """カタログをディスクへ保存する（書き込み失敗は無視して動作は続ける）。"""
+    import threading
     path = disk_cache_path(_CACHE_KEY, subdir="catalogue")
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(cat, f, ensure_ascii=False)
         os.replace(tmp, path)
     except OSError:
-        pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 @ttl_cache(TTL_DAILY, maxsize=4,

@@ -45,7 +45,13 @@ _session.mount("https://", _SystemCAAdapter())
 def _ckan(action: str, params: Optional[dict] = None) -> dict:
     r = _session.get(f"{CKAN}/{action}", headers=UA, params=params or {}, timeout=(30, 30))
     r.raise_for_status()
-    return r.json()
+    from .input_utils import json_object
+    data = json_object(r, default=None)
+    if not isinstance(data, dict) or not data:
+        raise requests.RequestException(
+            f"CSA ポータルの応答が JSON オブジェクトではありません (HTTP {r.status_code})"
+        )
+    return data
 
 
 def _skip_unless_hits(r):

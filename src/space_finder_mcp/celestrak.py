@@ -74,13 +74,14 @@ def _load_block_state() -> None:
             return
         _STATE_LOADED = True
         try:
-            with open(_BLOCK_FILE, encoding="utf-8") as fh:
+            with open(_BLOCK_FILE, encoding="utf-8-sig") as fh:
                 st = json.load(fh)
-            until = float(st.get("until") or 0.0)
-            if until > time.time():
-                _COOLDOWN_UNTIL = max(_COOLDOWN_UNTIL, until)
-                _COOLDOWN_LAST = str(st.get("reason") or "")
-        except (OSError, ValueError, TypeError):
+            if isinstance(st, dict):
+                until = float(st.get("until") or 0.0)
+                if until > time.time():
+                    _COOLDOWN_UNTIL = max(_COOLDOWN_UNTIL, until)
+                    _COOLDOWN_LAST = str(st.get("reason") or "")
+        except (OSError, ValueError, TypeError, RecursionError):
             pass
 
 

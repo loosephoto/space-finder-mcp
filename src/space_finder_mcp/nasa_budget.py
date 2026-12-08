@@ -22,6 +22,8 @@ DEMO_KEY は **1時間あたり 30リクエスト/IP** の共有枠で、``apod`
 from __future__ import annotations
 
 import collections
+import datetime
+import email.utils
 import math
 import os
 import threading
@@ -109,27 +111,49 @@ def record(key: Optional[str] = None) -> None:
         _calls.setdefault(k, collections.deque()).append(now)
 
 
+def _parse_retry_after(retry_after, now: Optional[float] = None) -> Optional[float]:
+    """Retry-After（秒数 または RFC 9110 HTTP-date）を待機秒へ変換する。"""
+    if retry_after is None:
+        return None
+    raw = str(retry_after).strip()
+    if not raw:
+        return None
+    try:
+        v = float(raw)
+        if math.isfinite(v) and v > 0:
+            return v
+    except (TypeError, ValueError):
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(raw)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            delta = dt.timestamp() - (now if now is not None else time.time())
+            if math.isfinite(delta) and delta > 0:
+                return delta
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
 def note_429(key: Optional[str] = None, retry_after=None) -> float:
     """429 を受けたことを記録し、実際に待つ秒数を返す。
 
-    ``Retry-After`` は秒数（）で返る。NASA は **約19時間**（実測 69306 秒）のような
+    ``Retry-After`` は秒数または HTTP-date で返る。NASA は **約19時間**（実測 69306 秒）のような
     大きな値を告知することがあるが、そのまま従うと全ツールが半日停止するため
     ``MAX_COOLDOWN``（=1時間）で頭打ちにする。告知値は ``_announced_wait`` に残して
     案内文に含める（APIキーを設定すべき根拠になる）。
     """
-    global _announced_wait
     k = key or current_key()
-    wait = RETRY_AFTER_FALLBACK
-    try:
-        if retry_after is not None:
-            v = float(str(retry_after).strip())
-            if v > 0:
-                _announced_wait[k] = v
-                wait = min(v, MAX_COOLDOWN)
-    except (TypeError, ValueError):
-        pass
     now = time.time()
+    wait = RETRY_AFTER_FALLBACK
+    parsed = _parse_retry_after(retry_after, now=now)
+    if parsed is not None:
+        wait = min(parsed, MAX_COOLDOWN)
     with _lock:
+        if parsed is not None:
+            _announced_wait[k] = parsed
         _cooldown_until[k] = max(float(_cooldown_until.get(k, 0.0)), now + wait)
     return wait
 
@@ -141,12 +165,12 @@ def note_response_headers(key: Optional[str] = None, headers=None) -> None:
     429 を踏んでからではなくこの時点で待機に入る。
     """
     h = headers or {}
-    try:
-        rem = str(h.get("X-RateLimit-Remaining", "")).strip()
-    except AttributeError:
+    if not hasattr(h, "items"):
         return
+    low = {str(k).lower(): v for k, v in h.items()}
+    rem = str(low.get("x-ratelimit-remaining", "")).strip()
     if rem == "0":
-        note_429(key, h.get("Retry-After"))
+        note_429(key, low.get("retry-after"))
 
 
 def human_wait(seconds: float) -> str:
@@ -173,8 +197,10 @@ def blocked_message(key: Optional[str] = None) -> str:
     if ok:
         return ""
     k = key or current_key()
-    if time.time() < float(_cooldown_until.get(k, 0.0)):
+    with _lock:
+        cool = float(_cooldown_until.get(k, 0.0))
         ann = float(_announced_wait.get(k, 0.0))
+    if time.time() < cool:
         extra = ""
         if ann > MAX_COOLDOWN * 1.5:
             extra = (f"NASA 側は{human_wait(ann)}の待機を告知していますが、"
@@ -209,7 +235,8 @@ def redact(text) -> str:
     キーを設定している利用者で秘密が漏れるので、外へ出す文字列はここを通す。
     """
     import re as _re
-    return _re.sub(r"(api_key=)[^&\s\"']+", r"\1***", str(text))
+    s = _re.sub(r"(api_key=)[^&\s\"']+", r"\1***", str(text))
+    return _re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", s)
 
 
 def status(key: Optional[str] = None) -> dict:

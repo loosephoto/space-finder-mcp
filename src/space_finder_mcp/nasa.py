@@ -27,6 +27,9 @@ def _rate_limit_text(e: "requests.RequestException") -> str:
                 "しばらく待つか、環境変数 NASA_API_KEY に無料の開発者キーを設定してください。")
     return ""
 
+NASA_UA = {"User-Agent": "space-finder-mcp/0.63 (MCP; NASA Open API)", "Accept": "application/json"}
+
+
 def _get(path: str, key: str, params: Optional[dict] = None, timeout: int = 25) -> dict:
     # 予算を使い切っていたら HTTP を出さずに止める（無駄な 429 を発生させない）
     ok, wait, used = nasa_budget.check(key)
@@ -35,8 +38,9 @@ def _get(path: str, key: str, params: Optional[dict] = None, timeout: int = 25) 
     p = dict(params or {})
     p["api_key"] = key
     nasa_budget.record(key)
+    req_timeout = timeout if isinstance(timeout, tuple) else (min(10, timeout), timeout)
     try:
-        r = requests.get(f"{NASA}/{path}", params=p, timeout=timeout)
+        r = requests.get(f"{NASA}/{path}", params=p, headers=NASA_UA, timeout=req_timeout)
         r.raise_for_status()
         # 残量0の合図（X-RateLimit-Remaining: 0）があれば、次を 429 にしないよう先に待機する
         nasa_budget.note_response_headers(key, r.headers)
@@ -47,12 +51,25 @@ def _get(path: str, key: str, params: Optional[dict] = None, timeout: int = 25) 
             nasa_budget.note_429(key, (getattr(resp, "headers", None) or {}).get("Retry-After"))
         raise
     try:
-        return r.json()
-    except ValueError as e:
-        # エラー時に HTML を返すことがある。呼び出し側は requests.RequestException を
-        # 捕まえているので、JSON 解析失敗も同型の例外に正規化して漏らさない。
+        data = r.json()
+    except (ValueError, RecursionError) as e:
+        import json as _json
+        text = getattr(r, "text", None)
+        if isinstance(text, str) and text.startswith("\ufeff"):
+            try:
+                data = _json.loads(text.lstrip("\ufeff"))
+            except (ValueError, RecursionError) as e2:
+                raise requests.RequestException(
+                    f"応答が JSON ではありません (HTTP {r.status_code}): {str(e2)[:80]}") from e2
+        else:
+            # エラー時に HTML を返すことがある。呼び出し側は requests.RequestException を
+            # 捕まえているので、JSON 解析失敗も同型の例外に正規化して漏らさない。
+            raise requests.RequestException(
+                f"応答が JSON ではありません (HTTP {r.status_code}): {str(e)[:80]}") from e
+    if not isinstance(data, dict):
         raise requests.RequestException(
-            f"応答が JSON ではありません (HTTP {r.status_code}): {str(e)[:80]}") from e
+            f"応答が JSON オブジェクトではありません (HTTP {r.status_code})")
+    return data
 
 
 @ttl_cache(TTL_HOURLY, maxsize=64, skip_if=is_error_result)

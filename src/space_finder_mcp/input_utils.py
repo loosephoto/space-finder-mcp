@@ -92,6 +92,24 @@ def as_list(value):
     """
     return value if isinstance(value, list) else []
 
+def _parse_response_json(resp):
+    """HTTP 応答から JSON を取り出す（UTF-8 BOM 付き応答も救済する）。"""
+    import json as _json
+
+    try:
+        return resp.json()
+    except (ValueError, RecursionError):
+        text = getattr(resp, "text", None)
+        if isinstance(text, str) and text.startswith("\ufeff"):
+            try:
+                return _json.loads(text.lstrip("\ufeff"))
+            except (ValueError, RecursionError):
+                return None
+        return None
+    except Exception:
+        return None
+
+
 def json_object(resp, default=None):
     """HTTP 応答の JSON を dict として取り出す（dict でなければ default）。
 
@@ -100,10 +118,7 @@ def json_object(resp, default=None):
     ツール外へ漏れる（実測: Open-Meteo が `null` を返したときに
     `'NoneType' object has no attribute 'get'`）。
     """
-    try:
-        data = resp.json()
-    except Exception:                 # JSON でない本文（HTML 等）
-        return {} if default is None else default
+    data = _parse_response_json(resp)
     if isinstance(data, dict):
         return data
     return {} if default is None else default
@@ -115,10 +130,7 @@ def json_array(resp, default=None):
     配列を返す API でも HTTP 200 で HTML エラーページ・`null`・dict が返ることがある。
     そのまま `for` で回すと JSONDecodeError や TypeError がツール外へ漏れるのを防ぐ。
     """
-    try:
-        data = resp.json()
-    except Exception:                 # JSON でない本文（HTML 等）
-        return [] if default is None else default
+    data = _parse_response_json(resp)
     if isinstance(data, list):
         return data
     return [] if default is None else default
