@@ -15,9 +15,11 @@ NASA の DEMO_KEY（30リクエスト/時/IP）とも別枠なので、`nasa_bud
 from __future__ import annotations
 
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import requests
+from requests.adapters import HTTPAdapter
 from mcp.types import CallToolResult, TextContent
 
 from . import nasa_budget
@@ -30,6 +32,13 @@ UA = {"User-Agent": "space-finder-mcp/0.6 (MCP; NASA DONKI space weather)"}
 CONNECT_TIMEOUT = 10        # 外部 HTTP は (connect, read) で必ず打ち切る
 READ_TIMEOUT = 30
 CME_DEFAULT_DAYS = 30       # CME は日付が必須。無指定時は他のカテゴリの既定（直近30日）に合わせる
+
+# 接続再利用（Keep-Alive）用の共有セッション。kind="all" の 4 並列取得でも
+# TCP/TLS 接続プールを共有し、次回呼び出しでも再利用する。
+# 既存テストやオフライン注入が `donki.requests.get` を差し替えた場合はそちらを優先する。
+_ORIG_REQUESTS_GET = requests.get
+_session = requests.Session()
+_session.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=8))
 
 
 def _default_window(days: int = CME_DEFAULT_DAYS) -> dict:
@@ -89,8 +98,14 @@ def _get(endpoint: str, params: dict, timeout: int = READ_TIMEOUT) -> list:
     原因の分からない文言になり、実測では「NASA API の一時的障害」と誤診した
     （旧 `api.nasa.gov/DONKI/*` が CCMC のお知らせページへ 301 していた）。
     """
-    r = requests.get(f"{DONKI}/{endpoint}", params=dict(params), headers=UA,
-                     timeout=(CONNECT_TIMEOUT, timeout))
+    url = f"{DONKI}/{endpoint}"
+    # テスト等で `donki.requests.get` が差し替えられている場合はそれを尊重する
+    if requests.get is _ORIG_REQUESTS_GET:
+        r = _session.get(url, params=dict(params), headers=UA,
+                         timeout=(CONNECT_TIMEOUT, timeout))
+    else:
+        r = requests.get(url, params=dict(params), headers=UA,
+                         timeout=(CONNECT_TIMEOUT, timeout))
     if r.history:
         # 301/302 を追跡した＝API の URL が移転した
         raise requests.RequestException(
@@ -182,16 +197,14 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
     result_json = {}
     errors = []
 
-    def _handle(cat: str, label: str, parse, extra_params: Optional[dict] = None):
+    def _fetch_one(cat: str, label: str, parse, p: dict):
         try:
-            p = extra_params if extra_params is not None else params
             # カテゴリ単位のキャッシュ経由（同じカテゴリを取り直さない）
             data = _get_cached(cat, p.get("startDate"), p.get("endDate"))
             rows, jrows = parse(data, limit)
-            result_map[label] = rows
-            result_json[label] = jrows
+            return label, rows, jrows, None
         except requests.RequestException as e:
-            errors.append("{}: {}".format(label, nasa_budget.redact(e)[:80]))
+            return label, None, None, "{}: {}".format(label, nasa_budget.redact(e)[:80])
 
     def _parse_flare(data, lim):
         rows, jrows = [], []
@@ -263,14 +276,30 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
         cme_params.setdefault("startDate", _d["startDate"])
         cme_params.setdefault("endDate", _d["endDate"])
 
+    tasks = []
     if kind in ("all", "flare"):
-        _handle("FLR", "太陽フレア", _parse_flare)
+        tasks.append(("FLR", "太陽フレア", _parse_flare, params))
     if kind in ("all", "cme"):
-        _handle("CME", "コロナ質量放出(CME)", _parse_cme, extra_params=cme_params)
+        tasks.append(("CME", "コロナ質量放出(CME)", _parse_cme, cme_params))
     if kind in ("all", "gst"):
-        _handle("GST", "地磁気嵐", _parse_gst)
+        tasks.append(("GST", "地磁気嵐", _parse_gst, params))
     if kind in ("all", "sep"):
-        _handle("SEP", "太陽粒子現象", _parse_sep)
+        tasks.append(("SEP", "太陽粒子現象", _parse_sep, params))
+
+    if len(tasks) > 1:
+        # 4 カテゴリを並列取得して合計待ち時間を短縮する（表示順は tasks の定義順を維持）
+        with ThreadPoolExecutor(max_workers=len(tasks)) as ex:
+            futures = [ex.submit(_fetch_one, *t) for t in tasks]
+            outcomes = [f.result() for f in futures]
+    else:
+        outcomes = [_fetch_one(*t) for t in tasks]
+
+    for label, rows, jrows, err in outcomes:
+        if err is not None:
+            errors.append(err)
+        else:
+            result_map[label] = rows
+            result_json[label] = jrows
 
     if not result_map:
         valid = {"flare", "cme", "gst", "sep", "all", "forecast"}
