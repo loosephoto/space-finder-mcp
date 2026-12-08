@@ -200,13 +200,33 @@ def _get_cached_upcoming(allow_stale: bool = False) -> tuple[Optional[list], boo
     return None, False
 
 
+def _normalize_iso_utc(raw: str) -> str:
+    """'2026-12-09T23:25Z' 等の短縮 ISO 文字列を 'YYYY-MM-DDTHH:MM:SSZ' へ正規化する。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.endswith("Z"):
+        body = s[:-1]
+    elif s.endswith("+00:00"):
+        body = s[:-6]
+    else:
+        body = s
+    if len(body) == 16 and body[10] in ("T", " "):
+        return body.replace(" ", "T") + ":00Z"
+    if len(body) >= 19 and body[10] in ("T", " "):
+        return body[:19].replace(" ", "T") + "Z"
+    return s
+
+
 def _normalize_rll_row(item: dict) -> dict:
     """RocketLaunch.Live の 1 件を LL2 互換の辞書形式へ変換する。"""
     vehicle = (item.get("vehicle") or {}).get("name") or "?"
     mission_name = item.get("name") or "?"
     name = f"{vehicle} | {mission_name}" if vehicle != "?" and vehicle not in mission_name else mission_name
-    window = item.get("t0") or item.get("win_open") or item.get("date_str") or ""
-    status_name = "Scheduled" if item.get("t0") else "To Be Determined"
+    has_t0 = bool(item.get("t0"))
+    raw_window = item.get("t0") or item.get("win_open") or item.get("date_str") or ""
+    window = _normalize_iso_utc(raw_window)
+    status_name = "Scheduled" if has_t0 else "To Be Determined"
     pad = item.get("pad") if isinstance(item.get("pad"), dict) else {}
     loc = pad.get("location") if isinstance(pad.get("location"), dict) else {}
     pad_name = loc.get("name") or pad.get("name") or "?"
@@ -214,9 +234,12 @@ def _normalize_rll_row(item: dict) -> dict:
     site = f"{pad_name}, {country}" if country and country not in pad_name else pad_name
     provider = (item.get("provider") or {}).get("name") or ""
     desc = item.get("launch_description") or ""
+    rid = item.get("id") or f"{mission_name}:{window[:16]}"
     return {
+        "id": str(rid),
         "name": name,
         "window_start": window,
+        "net_precision": {"name": "Minute" if has_t0 else "Month"},
         "status": {"name": status_name},
         "pad": {
             "location": {"name": site, "country": {"name": country}},
@@ -226,7 +249,19 @@ def _normalize_rll_row(item: dict) -> dict:
         "rocket": {"configuration": {"name": vehicle}},
         "launch_service_provider": {"name": provider},
         "mission": {"description": desc},
+        "_fallback_source": "rll",
     }
+
+
+def cached_upcoming_rows(allow_stale: bool = True) -> Optional[list]:
+    """他モジュール（space_calendar 等）向けに LL2 共有キャッシュ行を返す。"""
+    rows, _ = _get_cached_upcoming(allow_stale=allow_stale)
+    return rows
+
+
+def fetch_rll_fallback() -> Optional[list]:
+    """他モジュール（space_calendar 等）向けに RocketLaunch.Live の代替行を返す。"""
+    return _fetch_rll_fallback()
 
 
 def _fetch_rll_fallback() -> Optional[list]:

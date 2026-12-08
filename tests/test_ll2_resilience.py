@@ -194,6 +194,64 @@ class Ll2ResilienceTests(unittest.TestCase):
         self.assertLessEqual(left, 95.0)
         self.assertTrue(os.path.exists(launch._state_path()))
 
+    def test_space_calendar_falls_back_to_rll_on_ll2_429_and_replaces_on_recovery(self):
+        from space_finder_mcp import calendar_store as store
+        from space_finder_mcp import space_calendar as cal
+
+        old_store_path = store.STORE_PATH
+        store.STORE_PATH = os.path.join(self._tmpdir.name, "calendar.json")
+        try:
+            # 1) LL2 が 429 遮断中でも RLL から 2026-12 の打ち上げを仮補完する
+            launch.note_429("120")
+
+            def fake_get_blocked(url, **kwargs):
+                if "rocketlaunch.live" in url:
+                    return _FakeResp(200, _SAMPLE_RLL)
+                if "thespacedevs.com" in url:
+                    raise AssertionError("LL2 must not be called while blocked")
+                raise requests.ConnectionError("offline other source")
+
+            with mock.patch("requests.get", side_effect=fake_get_blocked):
+                warnings = cal._ensure_coverage(2026, 12, 9.0)
+
+            launches = store.records(kinds=["launch"])
+            self.assertEqual(len(launches), 2)
+            self.assertTrue(all(r["key"].startswith("rll:") for r in launches))
+            self.assertTrue(all(r["solid"] for r in launches))
+            self.assertEqual(launches[0]["start_utc"], "2026-12-14T07:25:00Z")
+            self.assertFalse(store.source_is_fresh("ll2:2026-12", store.TTL_LAUNCH_CURRENT, window="ll2:2026-12"))
+            self.assertTrue(any("RocketLaunch.Live" in w for w in warnings))
+
+            # 2) LL2 復旧後は rll: 仮レコードが掃除され LL2 正式データに置き換わる
+            launch.reset_blocked()
+
+            def fake_get_recovered(url, **kwargs):
+                if "thespacedevs.com" in url:
+                    return _FakeResp(200, {
+                        "results": [
+                            {
+                                "id": "ll2-dec-1",
+                                "name": "Falcon 9 | Official LL2 Mission",
+                                "window_start": "2026-12-20T10:00:00Z",
+                                "net_precision": {"name": "Minute"},
+                                "status": {"name": "Go for Launch"},
+                                "pad": {"location": {"name": "Cape Canaveral"}},
+                                "rocket": {"configuration": {"name": "Falcon 9"}},
+                            }
+                        ]
+                    })
+                raise requests.ConnectionError("offline other source")
+
+            with mock.patch("requests.get", side_effect=fake_get_recovered):
+                cal._ensure_coverage(2026, 12, 9.0)
+
+            launches_after = store.records(kinds=["launch"])
+            self.assertEqual(len(launches_after), 1)
+            self.assertEqual(launches_after[0]["key"], "ll2:ll2-dec-1")
+            self.assertTrue(store.source_is_fresh("ll2:2026-12", store.TTL_LAUNCH_CURRENT, window="ll2:2026-12"))
+        finally:
+            store.STORE_PATH = old_store_path
+
 
 if __name__ == "__main__":
     unittest.main()

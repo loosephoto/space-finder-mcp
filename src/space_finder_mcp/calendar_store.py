@@ -146,6 +146,30 @@ def upsert(records: Iterable[dict], source: str, *, window: Optional[str] = None
     return len(rows)
 
 
+def remove_prefix_for_months(prefix: str, months: Iterable[str]) -> int:
+    """指定プレフィックス（例 'rll:'）かつ対象年月（'YYYY-MM'）の仮レコードを削除する。
+
+    LL2 の正式取得（complete=True）が復旧した際、代替ソース由来の仮レコードと
+    重複表示されるのを防ぐために使う。
+    """
+    want = {str(m) for m in months if m}
+    if not want:
+        return 0
+    removed = 0
+    with _LOCK:
+        data = load()
+        for key, rec in list(data["events"].items()):
+            if not str(key).startswith(prefix):
+                continue
+            ym = str((rec or {}).get("start_utc") or (rec or {}).get("start_local") or "")[:7]
+            if ym in want:
+                data["events"].pop(key, None)
+                removed += 1
+        if removed:
+            save(data)
+    return removed
+
+
 def source_meta(source: str) -> dict:
     """ソースの来歴（取得時刻・窓・失敗・TTL）を返す。無ければ空 dict。"""
     return copy.deepcopy(load().get("sources", {}).get(source, {}) or {})

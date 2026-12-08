@@ -43,7 +43,10 @@ from .ephemeris import EphemerisUnavailable, error_result
 from .img_common import (figure_notes, figure_payload, figure_text_block, load_font,
                          media_link_line, save_output)
 from .input_utils import as_int, error_brief, json_array, json_object
-from .launch import blocked_left, blocked_message, ll2_headers, note_429, reset_blocked
+from .launch import (
+    blocked_left, blocked_message, cached_upcoming_rows,
+    fetch_rll_fallback, ll2_headers, note_429, reset_blocked,
+)
 from .solar_eclipse import _load, _local_tz, _resolve_place, _tz_label
 
 LL2 = "https://ll.thespacedevs.com/2.3.0"
@@ -145,8 +148,8 @@ def _ll2_fetch(first: dt.date, nxt: dt.date):
     return rows, None
 
 
-def _ll2_records(rows: list) -> list:
-    """LL2 の行を正規化レコードにする（日付精度は net_precision で判定）。
+def _ll2_records(rows: list, *, key_prefix: str = "ll2", source_name: str = "Launch Library 2") -> list:
+    """LL2（または互換形式の代替ソース）の行を正規化レコードにする（日付精度は net_precision で判定）。
 
     日付が確定した行だけを日付セルに置く。Day/Hour/Minute/Second 以外（Month/Quarter/Year/Half）は
     「日付未定」の投入りへ回す（実測: 3ヶ月窓の 122 件中、日付精度があるのは 4 件だけだった）。
@@ -167,15 +170,51 @@ def _ll2_records(rows: list) -> list:
         rocket = (rk.get("configuration") or {}).get("name") if isinstance(rk.get("configuration"), dict) else None
         st = l.get("status") if isinstance(l.get("status"), dict) else {}
         status = st.get("name") or ("To Be Determined" if st.get("abbrev") == "TBD" else "?")
+        start_s = str(start or "")
+        if len(start_s) >= 19:
+            start_utc = start_s[:19] + "Z"
+        elif len(start_s) == 16:
+            start_utc = start_s + ":00Z"
+        else:
+            start_utc = None
+        url = ("https://www.rocketlaunch.live/" if key_prefix == "rll"
+               else "https://ll.thespacedevs.com/2.3.0/launches/{}/".format(l.get("id")))
         out.append({
-            "key": "ll2:{}".format(l.get("id")), "kind": "launch", "title": mission[:60],
+            "key": "{}:{}".format(key_prefix, l.get("id")), "kind": "launch", "title": mission[:60],
             "detail": "{} ／ {} [{}]".format(rocket or "機体不明", site, status),
-            "start_utc": str(start)[:19] + "Z" if start else None, "solid": solid,
-            "precision": precision or "Unknown", "venue": site, "source": "Launch Library 2",
-            "url": "https://ll.thespacedevs.com/2.3.0/launches/{}/".format(l.get("id")),
+            "start_utc": start_utc, "solid": solid,
+            "precision": precision or "Unknown", "venue": site, "source": source_name,
+            "url": url,
             "certainty": "confirmed" if solid else "date-unknown",
         })
     return out
+
+
+def _in_date_span(row: dict, first: dt.date, nxt: dt.date) -> bool:
+    """行の window_start（UTC 日付）が [first, nxt) に収まるか判定する。"""
+    s = str(row.get("window_start") or "")[:10]
+    if len(s) != 10:
+        return False
+    try:
+        d = dt.date.fromisoformat(s)
+    except ValueError:
+        return False
+    return first <= d < nxt
+
+
+def _fallback_launches_for_span(first: dt.date, nxt: dt.date) -> tuple[list, Optional[str]]:
+    """LL2 失敗時に launch.py 共有キャッシュ → RocketLaunch.Live の順で代替レコードを返す。"""
+    cached = cached_upcoming_rows(allow_stale=True)
+    if cached:
+        hit = [r for r in cached if isinstance(r, dict) and _in_date_span(r, first, nxt)]
+        if hit:
+            return _ll2_records(hit, key_prefix="ll2", source_name="Launch Library 2"), "LL2キャッシュ"
+    rll = fetch_rll_fallback()
+    if rll:
+        hit = [r for r in rll if isinstance(r, dict) and _in_date_span(r, first, nxt)]
+        if hit:
+            return _ll2_records(hit, key_prefix="rll", source_name="RocketLaunch.Live"), "RocketLaunch.Live"
+    return [], None
 
 
 def _ll2_month(year: int, month: int):
@@ -301,10 +340,24 @@ def _ensure_coverage(year: int, month: int, off: float) -> list:
         # 月が進んで差分が1ヶ月になったら下の単月経路（1リクエスト）になる。
         y0, m0 = missing[0][0], missing[0][1]
         y1, m1 = missing[-1][0], missing[-1][1]
-        rows, err = _ll2_fetch(_month_span(y0, m0)[0], _month_span(y1, m1)[1])
+        span_first, span_nxt = _month_span(y0, m0)[0], _month_span(y1, m1)[1]
+        rows, err = _ll2_fetch(span_first, span_nxt)
         if err:
-            warnings.append("打ち上げ（{}年{}月〜{}年{}月）: {}".format(y0, m0, y1, m1, err))
+            fb_recs, fb_src = _fallback_launches_for_span(span_first, span_nxt)
+            if fb_recs:
+                buckets = {}
+                for rec in fb_recs:
+                    buckets.setdefault((rec.get("start_utc") or "")[:7], []).append(rec)
+                for (y, m, _i, src, ttl) in missing:
+                    ym = "{:04d}-{:02d}".format(y, m)
+                    if ym in buckets:
+                        store.upsert(buckets.pop(ym), src, window=src, complete=False, ttl=ttl)
+                warnings.append("打ち上げ（{}年{}月〜{}年{}月）: {}（{} から {} 件を仮補完）".format(
+                    y0, m0, y1, m1, err, fb_src, len(fb_recs)))
+            else:
+                warnings.append("打ち上げ（{}年{}月〜{}年{}月）: {}".format(y0, m0, y1, m1, err))
         else:
+            store.remove_prefix_for_months("rll:", {"{:04d}-{:02d}".format(y, m) for (y, m, *_rest) in missing})
             buckets = {}
             for rec in _ll2_records(rows):
                 buckets.setdefault((rec.get("start_utc") or "")[:7], []).append(rec)
@@ -319,8 +372,16 @@ def _ensure_coverage(year: int, month: int, off: float) -> list:
         for (y, m, _i, src, ttl) in missing:
             recs, err = _ll2_month(y, m)
             if err:
-                warnings.append("打ち上げ（{}年{}月）: {}".format(y, m, err))
+                first, nxt = _month_span(y, m)
+                fb_recs, fb_src = _fallback_launches_for_span(first, nxt)
+                if fb_recs:
+                    store.upsert(fb_recs, src, window=src, complete=False, ttl=ttl)
+                    warnings.append("打ち上げ（{}年{}月）: {}（{} から {} 件を仮補完）".format(
+                        y, m, err, fb_src, len(fb_recs)))
+                else:
+                    warnings.append("打ち上げ（{}年{}月）: {}".format(y, m, err))
                 continue
+            store.remove_prefix_for_months("rll:", {"{:04d}-{:02d}".format(y, m)})
             store.upsert(recs, src, window=src, complete=True, ttl=ttl)
     pub, err = _public_events(year, month)
     if err:
