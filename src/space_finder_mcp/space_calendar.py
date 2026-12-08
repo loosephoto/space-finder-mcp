@@ -43,7 +43,7 @@ from .ephemeris import EphemerisUnavailable, error_result
 from .img_common import (figure_notes, figure_payload, figure_text_block, load_font,
                          media_link_line, save_output)
 from .input_utils import as_int, error_brief, json_array, json_object
-from .launch import blocked_left, blocked_message, note_429, reset_blocked
+from .launch import blocked_left, blocked_message, ll2_headers, note_429, reset_blocked
 from .solar_eclipse import _load, _local_tz, _resolve_place, _tz_label
 
 LL2 = "https://ll.thespacedevs.com/2.3.0"
@@ -124,7 +124,7 @@ def _ll2_fetch(first: dt.date, nxt: dt.date):
     rows, pages = [], 0
     while pages < 2:
         try:
-            r = http_retry.get("{}/launches/".format(LL2), params=params, timeout=(10, 40))
+            r = http_retry.get("{}/launches/".format(LL2), params=params, headers=ll2_headers(), timeout=(10, 40))
         except requests.RequestException as ex:
             return [], "Launch Library 2 への接続に失敗しました: {}".format(ex)
         if r.status_code == 429:

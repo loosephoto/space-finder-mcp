@@ -309,20 +309,38 @@ class CalendarToolTests(unittest.TestCase):
 
 class Ll2BudgetTests(unittest.TestCase):
     def test_shared_budget_blocks_all_ll2_tools(self):
-        """429 の記憶は launch.py の3ツールとカレンダーで共有され、遮断中は HTTP を出さない。"""
+        """429 の記憶は launch.py の3ツールとカレンダーで共有され、遮断中は LL2 へ HTTP を出さない。"""
+        from unittest import mock
+        import requests
         from space_finder_mcp import launch
-        launch.reset_blocked()
-        launch.note_429("104")
-        try:
-            self.assertGreater(launch.blocked_left(), 0)
-            launch.upcoming_launches.cache_clear()
-            r = launch.upcoming_launches(5)
-            self.assertIn("error", r.structuredContent)              # 送信せずにエラーを返す
-            self.assertIn("Retry-After", r.structuredContent["error"])
-            r2 = launch.china_launches(3)
-            self.assertIn("error", r2.structuredContent)
-        finally:
+        orig_cache_root = launch.CACHE_ROOT
+        with tempfile.TemporaryDirectory() as td:
+            launch.CACHE_ROOT = td
+            launch._STATE_LOADED = False
             launch.reset_blocked()
+            launch.clear_ll2_cache(include_disk=True)
+            launch.note_429("104")
+            called_urls = []
+
+            def fake_get(url, **kwargs):
+                called_urls.append(url)
+                raise requests.ConnectionError("offline fallback")
+
+            try:
+                self.assertGreater(launch.blocked_left(), 0)
+                launch.upcoming_launches.cache_clear()
+                with mock.patch("requests.get", side_effect=fake_get):
+                    r = launch.upcoming_launches(5)
+                    self.assertIn("error", r.structuredContent)              # キャッシュ・代替不可ならエラーを返す
+                    self.assertIn("Retry-After", r.structuredContent["error"])
+                    r2 = launch.china_launches(3)
+                    self.assertIn("error", r2.structuredContent)
+                self.assertFalse(any("thespacedevs.com" in u for u in called_urls))
+            finally:
+                launch.reset_blocked()
+                launch.clear_ll2_cache(include_disk=True)
+                launch.CACHE_ROOT = orig_cache_root
+                launch._STATE_LOADED = False
         self.assertEqual(launch.blocked_left(), 0.0)
 
     def test_429_retry_after_is_clamped(self):
