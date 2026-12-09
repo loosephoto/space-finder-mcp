@@ -63,8 +63,23 @@ JAXA_FACILITIES = ("種子島", "内之浦", "筑波", "調布", "相模原", "�
                    "勝浦", "増田", "沖縄", "臼田", "大樹", "能代")
 _JAXA_HINT = re.compile(r"公開|施設紹介")
 _JAXA_DATE = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
-UA = {"User-Agent": "curl/8.5.0 (compatible; space-finder-mcp/0.31; "
-                    "+https://github.com/loosephoto/space-finder-mcp)"}
+UA = {"User-Agent": "space-finder-mcp/0.63.5 (+https://github.com/loosephoto/space-finder-mcp)"}
+# JAXA 施設公開（fanfun / ISAS）は前段に F5 Distributed Cloud (Volterra) WAF があり、
+# 独自 UA や最小ヘッダで 403 になる環境ではブラウザ風ヘッダで 1 回だけ再試行する。
+UA_BROWSER = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+}
+
+
+def _get_html(url: str, *, timeout=(10, 25)) -> requests.Response:
+    """HTML を取得する。403 のときだけブラウザ風ヘッダで 1 回再試行する。"""
+    r = http_retry.get(url, timeout=timeout, headers=UA)
+    if r.status_code == 403:
+        r = http_retry.get(url, timeout=timeout, headers=UA_BROWSER)
+    return r
 
 # 格子の寸法（描画と自己検証が同じ値を使う＝検証が別レイアウトを測らない）
 # セル高は「3 イベント（y0+50 開始・各 62px）＋『＋N 件』（1 行）」が収まる高さ。
@@ -973,7 +988,7 @@ def _public_events(year: int, month: int):
     if store.source_is_fresh(src, store.TTL_PUBLIC, window=str(year)):
         return [], None
     try:
-        r = http_retry.get(NINS_EVENTS, timeout=(10, 25), headers=UA)
+        r = _get_html(NINS_EVENTS, timeout=(10, 25))
         r.encoding = "utf-8"
         r.raise_for_status()
     except requests.RequestException as ex:
@@ -1062,7 +1077,7 @@ def _jaxa_fanfun_visit() -> list:
     「お知らせ」「休館案内」の行にはカテゴリの `<span>` が付く。大きな正規表現は使わない
     （大きな HTML では壊滅的バックトラックでハングする実測がある: NINS の一覧参照）。
     """
-    r = http_retry.get(FANFUN_VISIT, timeout=(10, 25), headers=UA)
+    r = _get_html(FANFUN_VISIT, timeout=(10, 25))
     r.encoding = "utf-8"
     r.raise_for_status()
     out = []
@@ -1092,7 +1107,7 @@ def _jaxa_isas_events() -> list:
     fanfun の一覧が「近日開催」しか持たないのに対し、こちらは月ごとの表で過去分も並ぶので、
     過去月の補完に使う。表は `<th>月</th>` ＋ `<time>` ＋ `<a>` の素直な構造。
     """
-    r = http_retry.get(ISAS_EVENTS, timeout=(10, 25), headers=UA)
+    r = _get_html(ISAS_EVENTS, timeout=(10, 25))
     r.encoding = "utf-8"
     r.raise_for_status()
     out = []
@@ -1138,7 +1153,11 @@ def _jaxa_public_events(off: float = 0.0) -> Optional[str]:
         try:
             recs.extend(fn())
         except requests.RequestException as ex:
-            errs.append("{}: {}".format(label, ex))
+            resp = getattr(ex, "response", None)
+            if resp is not None and getattr(resp, "status_code", None) == 403:
+                errs.append("{}: HTTP 403（WAF によるクラウド／海外 IP 制限の可能性）".format(label))
+            else:
+                errs.append("{}: {}".format(label, error_brief(ex)))
     seen, uniq = set(), []
     for rec in recs:
         norm = re.sub(r"\s+", "", rec["title"])

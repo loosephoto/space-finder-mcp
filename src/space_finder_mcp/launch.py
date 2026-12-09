@@ -47,7 +47,8 @@ def _upcoming_cache_path() -> str:
 def ll2_headers() -> dict:
     """LL2 リクエスト用の共通ヘッダ（環境変数にトークンがあれば自動付与）。"""
     headers = {"User-Agent": _UA, "Accept": "application/json"}
-    token = (os.environ.get("LL2_API_TOKEN") or os.environ.get("THESPACEDEVS_API_TOKEN") or "").strip()
+    token = (os.environ.get("LL2_API_TOKEN") or os.environ.get("LL2_API_KEY")
+             or os.environ.get("THESPACEDEVS_API_TOKEN") or "").strip()
     if token:
         headers["Authorization"] = f"Token {token}"
     return headers
@@ -583,7 +584,7 @@ def _china_launches_impl(limit: int = 8, status: Optional[str] = None, *, use_ca
         return _error_result(res)
     rows = [x for x in (res["rows"] or []) if _is_china_launch(x)]
     if status:
-        st = status.strip().lower()
+        st = str(status).strip().lower()
         rows = [x for x in rows if (x.get("status") or {}).get("name", "").strip().lower() == st]
     if not rows:
         msg = "中国の打ち上げ予定が見つかりませんでした（直近の日程確定前の可能性あり）。"
@@ -626,7 +627,7 @@ def _russia_launches_impl(limit: int = 8, status: Optional[str] = None, *, use_c
         return _error_result(res)
     rows = [x for x in (res["rows"] or []) if _is_russia_launch(x)]
     if status:
-        st = status.strip().lower()
+        st = str(status).strip().lower()
         rows = [x for x in rows if (x.get("status") or {}).get("name", "").strip().lower() == st]
     if not rows:
         msg = "ロシア（Roscosmos）の打ち上げ予定が見つかりませんでした。"
