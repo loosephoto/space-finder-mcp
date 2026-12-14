@@ -117,7 +117,9 @@ def apod(key: str, date: Optional[str] = None) -> CallToolResult:
             text = ("APOD はまだ公開されていません（試行日: " + ", ".join(candidates) +
                     "）。NASA 側の当日分公開は米国東部時間の夜になることがあります。")
         else:
-            text = _rate_limit_text(last_err) or "NASA APOD の取得に失敗しました: " + error_brief(nasa_budget.redact(last_err))
+            # error_brief には例外そのものを渡す（redact() で文字列化してから渡すと
+            # urllib3 の長い repr が本文に出る）
+            text = _rate_limit_text(last_err) or "NASA APOD の取得に失敗しました: " + error_brief(last_err)
         return CallToolResult(
             content=[TextContent(type="text", text=text)],
             structuredContent={"error": nasa_budget.redact(last_err), "status": status,

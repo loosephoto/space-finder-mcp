@@ -192,9 +192,21 @@ def error_brief(exc) -> str:
 
 def _brief_text(text: str, limit: int = 120) -> str:
     """エラー文の表示用整形（1 行目・空白圧縮・HTML の断片化・打ち切り）。"""
+    import re as _re
+
     s = " ".join(str(text).split())
     if not s:
         return "詳細なし"
+    # 例外を文字列化してから渡す呼び出し（`redact(str(e))` 等）の保険。
+    # 例外オブジェクトの経路は error_brief 側で日本語化済みだが、文字列を通すと
+    # urllib3 の長い repr がそのまま本文へ出る（実測: apod / cnsa_status の接続
+    # 失敗で `ConnectionPool('` が content に載り、全ツールゲートの CONTENT_NOISE で落ちた）。
+    if "ConnectionPool(" in s or "Max retries exceeded" in s:
+        host = _re.search(r"host='([^']+)'", s)
+        where = host.group(1) if host else None
+        if "timed out" in s.lower() or "timeout" in s.lower():
+            return "{} からの応答がタイムアウトしました".format(where or "サーバー")
+        return "{} に接続できませんでした".format(where or "サーバー")
     if s[:1] == "<" or s[:9].lower() == "<!doctype":
         return "HTML の応答が返りました（サーバー側のエラーページの可能性）"
     if len(s) > limit:

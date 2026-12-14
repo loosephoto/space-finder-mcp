@@ -9,7 +9,7 @@
 ## 前提条件
 
 - **Python 3.11+** と **uv**（`pip install` は不要。依存は `uv sync` が解決）
-- 依存: `mcp<2` / `requests` / `sgp4` / `skyfield` / `pillow`（すべて `pyproject.toml`。描画は Pillow のみ）
+- 依存: `mcp<2` / `requests` / `sgp4` / `skyfield` / `pillow` / `tzdata`（すべて `pyproject.toml`。描画は Pillow のみ。`tzdata` は Windows の `zoneinfo` が IANA 名を引くために要る）
 - Windows / macOS / Linux で動作。初回は Skyfield が JPL 天体暦（de421.bsp, 約16MB）を自動ダウンロードします
 
 ## セットアップ（Claude Code から利用する場合）

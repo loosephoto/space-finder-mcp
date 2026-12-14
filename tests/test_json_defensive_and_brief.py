@@ -55,9 +55,24 @@ class JsonArrayTests(unittest.TestCase):
 
 class DefensiveJsonParsingTests(unittest.TestCase):
     def test_launch_handles_html_or_null_results_without_raising(self):
+        # ディスクキャッシュ（ll2_upcoming.json・TTL 30 分）が温かいと requests.get を
+        # 差し替えても実データが返り、「壊れた応答を防御している」ことを検証できない
+        # （他のゲートや実利用の直後は 30 分間この状態になる）。置き場を一時領域へ。
+        import tempfile
+        saved_root = launch.CACHE_ROOT
+        tmp = tempfile.TemporaryDirectory()
+        launch.CACHE_ROOT = tmp.name
+        try:
+            self._launch_bad_responses()
+        finally:
+            launch.CACHE_ROOT = saved_root
+            tmp.cleanup()
+
+    def _launch_bad_responses(self):
         launch.upcoming_launches.cache_clear()
         launch.china_launches.cache_clear()
         launch.russia_launches.cache_clear()
+        launch.clear_ll2_cache(include_disk=False)          # メモリ側の共有キャッシュも捨てる
         for resp in (_DummyResp(raise_json=True), _DummyResp(None), _DummyResp({"results": None})):
             with mock.patch("requests.get", return_value=resp):
                 r1 = launch.upcoming_launches(limit=5)

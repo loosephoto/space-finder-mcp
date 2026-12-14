@@ -329,7 +329,7 @@ class RegressionTests(unittest.TestCase):
         self.assertIsNone(moon_phase._parse_date("2026-13"))
 
         old_tz = moon_phase._local_tz
-        moon_phase._local_tz = lambda lat, lon: 9.0
+        moon_phase._local_tz = lambda lat, lon, when=None: 9.0
         try:
             result = moon_phase.moon_phase_map(date="来月", place="東京")
         finally:
@@ -347,7 +347,7 @@ class RegressionTests(unittest.TestCase):
                                            "Temp", "skyfield_data", "de421.bsp")):
             self.skipTest("de421.bsp が未取得（ネットワークが必要なためスキップ）")
         old_tz = moon_phase._local_tz
-        moon_phase._local_tz = lambda lat, lon: 9.0
+        moon_phase._local_tz = lambda lat, lon, when=None: 9.0
         try:
             result = moon_phase.moon_phase_map(date="2026-09", layout="lunation",
                                                place="東京", days=5)

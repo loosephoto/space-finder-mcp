@@ -36,7 +36,7 @@ from .ephemeris import EphemerisUnavailable, error_result
 from .input_utils import as_int, error_brief
 # 観測地の解決とタイムゾーン・暦のロードは日食ツールと同じ実装を共有する
 # （同じ処理を書き写すと、片方だけ直して食い違う）。
-from .solar_eclipse import _load, _local_tz, _resolve_place, _tz_label
+from .solar_eclipse import _load, _local_tz, _resolve_place, _tz_label_span
 
 # 月の色は img_common.BODY_COLORS の単一の出典を使う（図ごとに色が違わないように）
 _MOON_LIT = body_rgb("月")            # 輝面
@@ -131,6 +131,31 @@ def _bright_limb_pa(sun, moon):
     return math.degrees(pa) % 360.0
 
 
+def _tz_offsetter(lat, lon):
+    """UTC の datetime（naive）→ その瞬間の現地オフセット（時間）。
+
+    日付ごとに引くので DST のある地域でも夏と冬で 1 時間ずれない（旧実装は
+    「いま」のオフセットを 1 か月ぶん使い回していた）。
+    """
+    def off(utc_dt):
+        return float(_local_tz(lat, lon, when=utc_dt) or 0.0)
+    return off
+
+
+def _utc_at_local(tz, day, hour=12):
+    """現地時刻（day の hour 時）に対応する UTC naive datetime。
+
+    オフセットを 2 回反復する（DST の切り替え日でも現地時刻が合う）。
+    """
+    guess = datetime.datetime(day.year, day.month, day.day, int(hour))
+    off = float(tz(guess) or 0.0)
+    utc = guess - datetime.timedelta(hours=off)
+    off2 = float(tz(utc) or 0.0)
+    if abs(off2 - off) > 1e-9:
+        utc = guess - datetime.timedelta(hours=off2)
+    return utc
+
+
 def _entry(eph, ts, tt, tz, new_tt, events_by_date):
     """ある瞬間の月齢・照度・輝面位置角を1件の dict にする。"""
     from skyfield import almanac
@@ -143,7 +168,8 @@ def _entry(eph, ts, tt, tz, new_tt, events_by_date):
     # 月齢 = 直前の朔（新月）からの経過日数（TT の日数差がそのまま日齢になる）
     age = float(tt.tt - new_tt.tt)
     short, full = _phase_names(age)
-    local = tt.utc_datetime() + datetime.timedelta(hours=float(tz or 0.0))
+    utc = tt.utc_datetime()
+    local = utc + datetime.timedelta(hours=float(tz(utc) or 0.0))
     d = local.date()
     return {
         "date": d,
@@ -406,7 +432,8 @@ def _events_by_local_date(ts, eph, t_start_jd, t_end_jd, tz):
     by_date = {}
     events = []
     for tt, phase in _moon_events(ts, eph, ts.tt_jd(t_start_jd), ts.tt_jd(t_end_jd)):
-        local = tt.utc_datetime() + datetime.timedelta(hours=float(tz or 0.0))
+        utc = tt.utc_datetime()
+        local = utc + datetime.timedelta(hours=float(tz(utc) or 0.0))
         name = _EVENT_NAMES.get(phase, "月相")
         by_date.setdefault(local.date().isoformat(), []).append((name, local.strftime("%H:%M")))
         events.append({"phase": name, "jd": float(tt.tt),
@@ -416,7 +443,8 @@ def _events_by_local_date(ts, eph, t_start_jd, t_end_jd, tz):
 
 def _fmt_local(tt, tz):
     """時刻を現地時間の 'M/D HH:MM' 表記にする。"""
-    local = tt.utc_datetime() + datetime.timedelta(hours=float(tz or 0.0))
+    utc = tt.utc_datetime()
+    local = utc + datetime.timedelta(hours=float(tz(utc) or 0.0))
     return "{}/{} {:02d}:{:02d}".format(local.month, local.day, local.hour, local.minute)
 
 
@@ -499,14 +527,15 @@ def _moon_phase_map_impl(date, place, lat, lon, layout, days):
                 structuredContent={"error": "place not resolved", "place": str(place)},
             )
         ll = (35.68, 139.69)
-    if place:
-        place_ja = str(place)
-    elif lat is not None:
+    # 表示名は座標を優先する（places.resolve_place は lat/lon を優先するため、
+    # place と座標を両方渡されたときに地名を出すと題名と座標が食い違う）
+    if lat is not None and lon is not None:
         place_ja = "緯度{:.2f}°・経度{:.2f}°".format(ll[0], ll[1])
+    elif place:
+        place_ja = str(place)
     else:
         place_ja = "東京"
-    tz = _local_tz(ll[0], ll[1])
-    tz_label = _tz_label(tz)
+    tz = _tz_offsetter(ll[0], ll[1])       # UTC datetime → その瞬間の現地オフセット
 
     lay = str(layout or "calendar").strip().lower()
     layout_note = ""
@@ -524,7 +553,7 @@ def _moon_phase_map_impl(date, place, lat, lon, layout, days):
     loader, eph = _load()
     ts = loader.timescale()
     now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    now_local = now_utc + datetime.timedelta(hours=float(tz or 0.0))
+    now_local = now_utc + datetime.timedelta(hours=float(tz(now_utc) or 0.0))
     if parsed:
         y, mo, d = parsed
         mo = mo if mo is not None else now_local.month
@@ -536,7 +565,7 @@ def _moon_phase_map_impl(date, place, lat, lon, layout, days):
         # 指定日（なければ今日）を含む朔望月: 直前の朔から次の朔までを等間隔に分ける
         # d は _parse_date で実在を検証済みなので丸めない（旧実装の min(d, 28) は
         # 29〜31 日を指定すると黙って 28 日の朔望月を返していた）。
-        ref_utc = datetime.datetime(y, mo, d, 12, 0) - datetime.timedelta(hours=float(tz or 0.0))
+        ref_utc = _utc_at_local(tz, datetime.date(y, mo, d), 12)
         ref_jd = _iso_to_jd(ts, ref_utc)
         by_date, events = _events_by_local_date(ts, eph, ref_jd - 45.0, ref_jd + 75.0, tz)
         news = [ev for ev in events if ev["phase"] == "新月" and ev["jd"] <= ref_jd]
@@ -566,6 +595,8 @@ def _moon_phase_map_impl(date, place, lat, lon, layout, days):
             entries.append(e)
         cells, size = _lunation_geometry(entries)
         span_days = float(next_jd - new_jd)
+        tz_label = _tz_label_span([tz(ts.tt_jd(new_jd).utc_datetime()),
+                                   tz(ts.tt_jd(next_jd).utc_datetime())])
         start_str = _fmt_local(ts.tt_jd(new_jd), tz)
         end_str = _fmt_local(ts.tt_jd(next_jd), tz)
         title = "朔望月の月齢マップ（{}）".format(place_ja)
@@ -584,16 +615,19 @@ def _moon_phase_map_impl(date, place, lat, lon, layout, days):
         first = datetime.date(y, mo, 1)
         last = datetime.date(y, mo, 28) + datetime.timedelta(days=4)
         last = last - datetime.timedelta(days=last.day)          # 月末（翌月0日で丸める）
-        t0_jd = _iso_to_jd(ts, datetime.datetime(first.year, first.month, first.day)
-                           - datetime.timedelta(hours=float(tz or 0.0)))
-        t1_jd = _iso_to_jd(ts, datetime.datetime(last.year, last.month, last.day, 23, 0)
-                           - datetime.timedelta(hours=float(tz or 0.0)))
+        # その月に使う現地オフセット（DST を跨ぐ月は「UTC-5〜UTC-4」と表示する）
+        tz_label = _tz_label_span([tz(datetime.datetime(y, mo, 1, 12)),
+                                   tz(datetime.datetime(y, mo, last.day, 12))])
+        t0_jd = _iso_to_jd(ts, _utc_at_local(tz, first, 0))
+        t1_jd = _iso_to_jd(ts, _utc_at_local(tz, last, 23))
         by_date, events = _events_by_local_date(ts, eph, t0_jd - 45.0, t1_jd + 45.0, tz)
         entries = []
         for i in range(last.day):
             day = first + datetime.timedelta(days=i)
             # 各日は「現地正午」の月齢・照度に代表させる（0時だと前日の夜の月齢になる）
-            tt = ts.utc(day.year, day.month, day.day, 12.0 - float(tz or 0.0))
+            noon_utc = _utc_at_local(tz, day, 12)
+            tt = ts.utc(noon_utc.year, noon_utc.month, noon_utc.day,
+                        noon_utc.hour, noon_utc.minute, noon_utc.second)
             prev = [ev for ev in events if ev["phase"] == "新月" and ev["jd"] <= float(tt.tt)]
             new_jd = prev[-1]["jd"] if prev else float(tt.tt)
             entries.append(_entry(eph, ts, tt, tz, ts.tt_jd(new_jd), by_date))

@@ -17,7 +17,9 @@ from __future__ import annotations
 import copy
 import datetime
 import io
+import json
 import math
+import os
 import re
 from typing import Optional
 
@@ -79,34 +81,157 @@ def _search_days_clamped(days):
     return max(30, min(int(days), left))
 
 
-def _local_tz(lat, lon):
-    """緯度経度から現地タイムゾーンの UTC オフセット(時間, DST込み)を Open-Meteo で取得。
-    失敗時は経度/15 の概算にフォールバック。キャッシュして再呼び出しを避ける。
+_TZ_PROBE_URL = "https://api.open-meteo.com/v1/forecast"
+_TZ_NAME_FILE = "tz_names.json"
+
+
+def _tz_key(lat, lon) -> str:
+    return "{:.1f},{:.1f}".format(lat, lon)
+
+
+def _tz_names_path() -> str:
+    from .cache import CACHE_ROOT
+    return os.path.join(CACHE_ROOT, _TZ_NAME_FILE)
+
+
+def _tz_names_disk() -> dict:
+    """座標→IANA タイムゾーン名のディスクキャッシュ（プロセスを跨いで通信を省く）。"""
+    try:
+        with open(_tz_names_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _tz_name_save(key: str, name: str) -> None:
+    data = _tz_names_disk()
+    if data.get(key) == name:
+        return
+    data[key] = name
+    path = _tz_names_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = "{}.{}.tmp".format(path, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+        os.replace(tmp, path)              # 途中書きを見せない
+    except OSError:
+        pass
+
+
+def _tz_probe(lat, lon):
+    """Open-Meteo から (IANA 名, 現在の UTC オフセット[時間]) を 1 回で取る。
+
+    `timezone=auto` の応答は IANA 名（例 "America/New_York"）と
+    `utc_offset_seconds` を返す（実測 2026-12-14）。失敗時は (None, None)。
+    """
+    try:
+        import requests as _rq
+        rr = _rq.get(_TZ_PROBE_URL,
+                     params={"latitude": lat, "longitude": lon, "timezone": "auto",
+                             "current_weather": "false", "forecast_days": 1},
+                     headers={"User-Agent": "space-finder-mcp/0.64 (MCP)"}, timeout=(20, 20))
+        rr.raise_for_status()
+        d = json_object(rr)
+    except Exception:
+        return None, None
+    name = str(d.get("timezone") or "").strip() or None
+    try:
+        sec = d.get("utc_offset_seconds")
+        off = float(sec) / 3600.0 if sec is not None else None
+    except (TypeError, ValueError):
+        off = None
+    return name, off
+
+
+def _tz_zone(name):
+    """IANA 名 → zoneinfo。tzdata が無い環境では None（概算へ落とす）。"""
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(str(name))
+    except Exception:                      # ZoneInfoNotFoundError / tzdata 未導入
+        return None
+
+
+def _zone_offset(zone, when):
+    """zoneinfo と UTC naive datetime → その瞬間のオフセット（時間）。"""
+    if zone is None or when is None:
+        return None
+    try:
+        return zone.utcoffset(when.replace(tzinfo=datetime.timezone.utc)).total_seconds() / 3600.0
+    except Exception:
+        return None
+
+
+def _local_tz(lat, lon, when=None):
+    """観測地の UTC オフセット（時間・DST 込み）を返す。
+
+    when は UTC の datetime（naive）。省略時は「いま」。
+    IANA 名が取れていれば zoneinfo で **日付ごと** に求める（旧実装は「いま」の値を
+    丸めて 1 か月ぶん使い回していたため、DST のある地域で夏と冬が 1 時間ずれていた）。
+    名前が不明なら「いま」の値（取れなければ経度/15 の概算）を返す。
     """
     lat, lon = as_float(lat, 0.0, -90.0, 90.0), as_float(lon, 0.0, -180.0, 180.0)
     key = (round(lat, 1), round(lon, 1))
     cache = _local_tz.__dict__.setdefault("_c", {})
-    if key in cache:
+    names = _local_tz.__dict__.setdefault("_names", {})
+    if key not in cache:
+        name = _tz_names_disk().get(_tz_key(*key))
+        zone = _tz_zone(name)
+        off = _zone_offset(zone, datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+        if off is not None:
+            names[key] = name
+            cache[key] = off
+        else:
+            name, off = _tz_probe(lat, lon)
+            names[key] = name or None
+            if name:
+                _tz_name_save(_tz_key(*key), name)
+            cache[key] = off if off is not None else float(round(lon / 15.0))
+    if when is None:
         return cache[key]
-    off = float(round(lon / 15.0))
-    try:
-        import requests as _rq
-        rr = _rq.get("https://api.open-meteo.com/v1/forecast",
-                     params={"latitude": lat, "longitude": lon, "timezone": "auto",
-                             "current_weather": "false", "forecast_days": 1},
-                     headers={"User-Agent": "space-finder-mcp/0.22 (MCP)"}, timeout=(20, 20))
-        rr.raise_for_status()
-        sec = json_object(rr).get("utc_offset_seconds")
-        if sec is not None:
-            off = sec / 3600.0
-    except Exception:
-        pass
-    cache[key] = off
-    return off
+    off = _zone_offset(_tz_zone(names.get(key)), when)
+    return cache[key] if off is None else off
+
+
+def _local_tz_offline(lat, lon, when=None):
+    """通信せずに分かる範囲で UTC オフセットを返す（`calendar_events` 用）。
+
+    `calendar_events` は「外部APIを呼ばない」契約なので、IANA 名がメモリ／ディスクに
+    無いときは経度/15 の概算にする（初回だけ最大 1〜2 時間ずれうる）。
+    """
+    lat, lon = as_float(lat, 0.0, -90.0, 90.0), as_float(lon, 0.0, -180.0, 180.0)
+    key = (round(lat, 1), round(lon, 1))
+    cache = _local_tz.__dict__.setdefault("_c", {})
+    names = _local_tz.__dict__.setdefault("_names", {})
+    name = names.get(key) or _tz_names_disk().get(_tz_key(*key))
+    zone = _tz_zone(name)
+    if zone is not None:
+        names.setdefault(key, name)
+        if when is None:
+            when = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        off = _zone_offset(zone, when)
+        if off is not None:
+            cache.setdefault(key, off)
+            return off
+    return cache.get(key, float(round(lon / 15.0)))
 
 
 def _tz_label(off):
     return "JST" if abs(off - 9.0) < 0.01 else "UTC{:+g}".format(off)
+
+
+def _tz_label_span(offsets):
+    """1 か月などで使ったオフセット →「UTC+9」「UTC-5〜UTC-4」の表示。"""
+    vals = sorted({round(float(o), 2) for o in offsets if o is not None})
+    if not vals:
+        return "UTC+0"
+    if len(vals) == 1:
+        return _tz_label(vals[0])
+    return "{}〜{}".format(_tz_label(vals[0]), _tz_label(vals[-1]))
 
 
 def _load():
@@ -319,8 +444,14 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
                 structuredContent={"error": "place not resolved", "place": str(place)},
             )
         ll = (35.68, 139.69)
-    place_ja = place if place else "東京"
-    # タイムゾーン: 緯度経度から現地の正確なオフセット(DST込み)を取得
+    # 表示名は座標を優先する（places.resolve_place は lat/lon を優先するので、
+    # place と座標を両方渡されたときに地名を出すと図と座標が食い違う）
+    if lat is not None and lon is not None:
+        place_ja = "緯度{:.2f}°・経度{:.2f}°".format(ll[0], ll[1])
+    else:
+        place_ja = str(place) if place else "東京"
+    # タイムゾーン: 観測地のオフセット。日付が決まったらその日の値で引き直す
+    # （DST のある地域で「今日の値」を別季節の日食に使わない）
     tz = _local_tz(ll[0], ll[1])
     tz_label = _tz_label(tz)
 
@@ -349,6 +480,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
             return _r
         date_str = "{}年{}月{}日".format(*dates[0])
         date_disp = date_str
+        tz = _local_tz(ll[0], ll[1], when=datetime.datetime(dates[0][0], dates[0][1], dates[0][2], 12))
+        tz_label = _tz_label(tz)
     else:
         # 次の日食を自動検索（新月近傍のみ調べて高速化。約23秒かかるため
         # 緯度経度を丸めたキーで1日キャッシュし、戻り値は後段で書き換えるので deepcopy）
@@ -373,6 +506,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
                 structuredContent={"error": "no eclipse found"})
         date_str = "{}年{}月{}日".format(dy, dmo, dd)
         date_disp = date_str
+        tz = _local_tz(ll[0], ll[1], when=datetime.datetime(dy, dmo, dd, 12))
+        tz_label = _tz_label(tz)
         found["date_str"] = date_str
         found["tz_label"] = tz_label
         if max_magnitude:

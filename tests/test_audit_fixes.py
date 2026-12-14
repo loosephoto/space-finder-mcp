@@ -1616,5 +1616,240 @@ class LaunchMarkdownTests(unittest.TestCase):
         self.assertNotIn("\r", text)
         self.assertIn("ミッション概要:", text)
         self.assertIn("Resupply. Second paragraph.", text)
+class CalendarRepeatStartTests(unittest.TestCase):
+    """issue #3: 繰り返し予定が開始日より前に並ばない（開始日は下限）。"""
+
+    def _rec(self, rep):
+        return {"start_local": "2027-01-15T10:00", "repeat": rep}
+
+    def test_repeat_does_not_appear_before_start(self):
+        from space_finder_mcp import calendar_store as store
+        for rep in ("daily", "weekly", "monthly", "yearly"):
+            rec = self._rec(rep)
+            for y, m in ((2026, 1), (2026, 12)):
+                self.assertEqual(store.expand_user_occurrences(rec, y, m), [], rep)
+            occ = store.expand_user_occurrences(rec, 2027, 1)
+            self.assertTrue(occ, rep)
+            self.assertEqual(min(s for s, _ in occ).date(), dt_date(2027, 1, 15), rep)
+            # 開始月の daily は 15〜31 日（1〜14 日を含まない）
+            if rep == "daily":
+                self.assertEqual(len(occ), 17)
+
+    def test_repeat_after_start_still_expands(self):
+        from space_finder_mcp import calendar_store as store
+        occ = store.expand_user_occurrences(self._rec("daily"), 2027, 2)
+        self.assertEqual(len(occ), 28)                    # 2027-02 は 28 日
+        self.assertEqual(min(s for s, _ in occ).date(), dt_date(2027, 2, 1))
+
+    def test_calendar_events_lists_no_pre_start_occurrences(self):
+        """ツール経由（calendar_events）でも開始前の月は 0 件。"""
+        from space_finder_mcp import calendar_store as store, space_calendar as cal
+        tmp = tempfile.TemporaryDirectory()
+        saved = store.STORE_PATH
+        store.STORE_PATH = os.path.join(tmp.name, "calendar_store.json")
+        try:
+            r = cal.calendar_event_add(title="毎日", date="2027-01-15", repeat="daily")
+            self.assertNotIn("error", r.structuredContent)
+            before = cal.calendar_events(year=2026, month=6, kinds="user")
+            self.assertEqual([e for e in before.structuredContent["events"]], [])
+            after = cal.calendar_events(year=2027, month=1, kinds="user")
+            self.assertEqual(len(after.structuredContent["events"]), 17)
+        finally:
+            store.STORE_PATH = saved
+            tmp.cleanup()
+
+
+class CalendarEventsOfflineTests(unittest.TestCase):
+    """issue #6: 一覧取得（calendar_events）はコールド起動でも HTTP を出さない。"""
+
+    def test_cold_calendar_events_makes_no_request(self):
+        from space_finder_mcp import calendar_store as store, space_calendar as cal
+        tmp = tempfile.TemporaryDirectory()
+        saved = store.STORE_PATH
+        store.STORE_PATH = os.path.join(tmp.name, "calendar_store.json")
+
+        def boom(*a, **k):
+            raise requests.ConnectionError("offline test")
+
+        calls = []
+        saved_get, saved_req = requests.get, requests.Session.request
+        requests.get = lambda *a, **k: (calls.append(a), boom())[1]
+        requests.Session.request = lambda *a, **k: (calls.append(a), boom())[1]
+        try:
+            # タイムゾーン名のメモリキャッシュも消して「冷えた」状態にする
+            from space_finder_mcp.solar_eclipse import _local_tz
+            _local_tz.__dict__.setdefault("_c", {}).clear()
+            _local_tz.__dict__.setdefault("_names", {}).clear()
+            store.user_add("予定", dt_date(2027, 1, 5))
+            r = cal.calendar_events(year=2027, month=1, kinds="user")
+        finally:
+            requests.get, requests.Session.request = saved_get, saved_req
+            store.STORE_PATH = saved
+            tmp.cleanup()
+        self.assertEqual(calls, [])
+        self.assertNotIn("error", r.structuredContent)
+        self.assertEqual(len(r.structuredContent["events"]), 1)
+
+
+class TimezoneDstTests(unittest.TestCase):
+    """issue #4: オフセットは日付ごとに引く（DST のある地域で夏と冬がずれない）。"""
+
+    def _seed(self, name, lat, lon):
+        from space_finder_mcp.solar_eclipse import _local_tz
+        _local_tz.__dict__.setdefault("_c", {})[(lat, lon)] = -5.0
+        _local_tz.__dict__.setdefault("_names", {})[(lat, lon)] = name
+
+    def test_offset_follows_dst(self):
+        from space_finder_mcp.solar_eclipse import _local_tz
+        self._seed("America/New_York", 40.7, -74.0)
+        self.assertEqual(_local_tz(40.71, -74.01, when=datetime_cls(2026, 1, 15, 17, 0)), -5.0)
+        self.assertEqual(_local_tz(40.71, -74.01, when=datetime_cls(2026, 7, 15, 16, 0)), -4.0)
+        # when 省略時は「いま」（ここでは名前から現在値を引く）
+        self.assertIn(_local_tz(40.71, -74.01), (-5.0, -4.0))
+
+    def test_utc_at_local_no_noon(self):
+        from space_finder_mcp import moon_phase
+        from zoneinfo import ZoneInfo
+        z = ZoneInfo("America/New_York")
+
+        def tz(u):
+            return z.utcoffset(u.replace(tzinfo=datetime_tz.utc)).total_seconds() / 3600.0
+
+        self.assertEqual(moon_phase._utc_at_local(tz, dt_date(2026, 1, 15), 12),
+                         datetime_cls(2026, 1, 15, 17, 0))
+        self.assertEqual(moon_phase._utc_at_local(tz, dt_date(2026, 7, 15), 12),
+                         datetime_cls(2026, 7, 15, 16, 0))
+
+    def test_moon_phase_uses_the_requested_month_offset(self):
+        """要求した月の現地オフセットで描く（旧実装は「いま」の値を使い回した）。"""
+        import datetime as _dt
+        from space_finder_mcp import moon_phase
+        if not _de421_available():
+            self.skipTest("de421.bsp が未取得（ネットワークが必要なためスキップ）")
+        from space_finder_mcp.solar_eclipse import _local_tz
+        old_c = _local_tz.__dict__.get("_c")
+        old_n = _local_tz.__dict__.get("_names")
+        _local_tz.__dict__["_c"] = {(40.7, -74.0): -5.0}
+        _local_tz.__dict__["_names"] = {(40.7, -74.0): "America/New_York"}
+        try:
+            w = moon_phase.moon_phase_map(date="2026-01", lat=40.7128, lon=-74.006).structuredContent
+            s = moon_phase.moon_phase_map(date="2026-07", lat=40.7128, lon=-74.006).structuredContent
+        finally:
+            _local_tz.__dict__["_c"] = old_c if old_c is not None else {}
+            _local_tz.__dict__["_names"] = old_n if old_n is not None else {}
+        self.assertEqual(w["tz_label"], "UTC-5")
+        self.assertEqual(s["tz_label"], "UTC-4")
+        self.assertNotIn("error", w)
+
+
+class MoonPhasePlaceLabelTests(unittest.TestCase):
+    """issue #7: 座標を渡したら地名ではなく座標を表示する（計算と表示を一致させる）。"""
+
+    def test_coordinates_win_over_place_name(self):
+        from space_finder_mcp import moon_phase
+        if not _de421_available():
+            self.skipTest("de421.bsp が未取得（ネットワークが必要なためスキップ）")
+        from space_finder_mcp.solar_eclipse import _local_tz
+        old_c = _local_tz.__dict__.get("_c")
+        old_n = _local_tz.__dict__.get("_names")
+        _local_tz.__dict__["_c"] = {(40.7, -74.0): -5.0}
+        _local_tz.__dict__["_names"] = {(40.7, -74.0): "America/New_York"}
+        try:
+            r = moon_phase.moon_phase_map(date="2026-01", place="東京",
+                                          lat=40.7128, lon=-74.006)
+        finally:
+            _local_tz.__dict__["_c"] = old_c if old_c is not None else {}
+            _local_tz.__dict__["_names"] = old_n if old_n is not None else {}
+        sc = r.structuredContent
+        self.assertEqual(sc["place"], "緯度40.71°・経度-74.01°")
+        self.assertNotIn("東京", sc["figure"]["title"])
+        self.assertIn("緯度40.71°・経度-74.01°", sc["figure"]["title"])
+        self.assertEqual(sc["lat"], 40.7128)
+
+    def test_place_name_still_used_without_coordinates(self):
+        from space_finder_mcp import moon_phase
+        if not _de421_available():
+            self.skipTest("de421.bsp が未取得（ネットワークが必要なためスキップ）")
+        from space_finder_mcp.solar_eclipse import _local_tz
+        _local_tz.__dict__.setdefault("_c", {})[(35.7, 139.7)] = 9.0
+        r = moon_phase.moon_phase_map(date="2026-01", place="東京")
+        self.assertEqual(r.structuredContent["place"], "東京")
+        self.assertIn("東京", r.structuredContent["figure"]["title"])
+
+
+class StacDatetimeValidationTests(unittest.TestCase):
+    """issue #8: 余分な区切り・逆順の期間を API へ送る前に弾く。"""
+
+    def test_extra_separator_and_reversed_range_are_rejected(self):
+        from space_finder_mcp.stac_common import datetime_error, expand_datetime
+        self.assertIsNone(expand_datetime("2026-01/2026-02/2026-03"))
+        self.assertIsNone(expand_datetime("2026-05/2026-02"))
+        self.assertEqual(datetime_error("2026-01/2026-02/2026-03")[0], "bad datetime")
+        self.assertEqual(datetime_error("2026-05/2026-02")[0], "bad datetime")
+        self.assertEqual(datetime_error("2026-02-30")[0], "bad date")
+        # 正しい指定は従来どおり展開する
+        self.assertEqual(expand_datetime("2026-01/2026-02"),
+                         "2026-01-01T00:00:00Z/2026-02-28T23:59:59Z")
+        self.assertEqual(expand_datetime("2026-01-01/"), "2026-01-01T00:00:00Z/")
+        self.assertEqual(expand_datetime("2026-02"), "2026-02-01T00:00:00Z/2026-02-28T23:59:59Z")
+        self.assertEqual(expand_datetime("2026-01-01/2026-01-01"),
+                         "2026-01-01T00:00:00Z/2026-01-01T23:59:59Z")
+
+    def test_tools_reject_before_any_http(self):
+        from space_finder_mcp import copernicus, stac_search
+        sent = []
+
+        def no_net(*a, **k):
+            sent.append(a)
+            raise AssertionError("HTTP を出してはいけない")
+
+        with mock.patch.object(requests, "post", no_net), mock.patch.object(requests.Session, "request", no_net):
+            for dt in ("2026-01/2026-02/2026-03", "2026-05/2026-02"):
+                a = stac_search.stac_search(collection="sentinel-2-l2a", datetime=dt)
+                b = copernicus.copernicus_search(collection="sentinel-2-l2a", datetime=dt)
+                for r in (a, b):
+                    self.assertEqual(r.structuredContent["error"], "bad datetime")
+                    self.assertIn("datetime", r.content[0].text)
+        self.assertEqual(sent, [])
+
+
+class ErrorTextNoiseTests(unittest.TestCase):
+    """例外を文字列化してから error_brief に渡す経路でも repr を本文へ出さない。
+
+    実測: `apod` / `cnsa_status` の接続失敗で content に
+    `HTTPSConnectionPool(host=…)` が載り、全ツールゲートの CONTENT_NOISE が落ちた。
+    """
+
+    def test_content_has_no_urllib3_repr(self):
+        from space_finder_mcp import cnsa, input_utils, nasa
+
+        def boom(*a, **k):
+            raise requests.ConnectionError(
+                "HTTPSConnectionPool(host='api.nasa.gov', port=443): "
+                "Max retries exceeded with url: /planetary/apod")
+
+        with mock.patch.object(requests, "get", boom), mock.patch.object(requests.Session, "request", boom):
+            texts = [nasa.apod.__wrapped__("DEMO_KEY").content[0].text,
+                     cnsa.cnsa_status().content[0].text]
+        for t in texts:
+            self.assertNotIn("ConnectionPool(", t)
+            self.assertNotIn("Max retries exceeded", t)
+            self.assertIn("接続できませんでした", t)
+        self.assertEqual(
+            input_utils.error_brief("HTTPSConnectionPool(host='x.example', port=443): "
+                                    "Read timed out. (read timeout=20)"),
+            "x.example からの応答がタイムアウトしました")
+
+
+def _de421_available():
+    return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
+                                      "Temp", "skyfield_data", "de421.bsp"))
+
+
+from datetime import date as dt_date  # noqa: E402
+from datetime import datetime as datetime_cls  # noqa: E402
+from datetime import timezone as datetime_tz  # noqa: E402
+
+
 if __name__ == "__main__":
     unittest.main()

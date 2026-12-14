@@ -224,6 +224,35 @@ class ServerBoundaryTests(unittest.TestCase):
         )
 
         err = ephemeris.EphemerisUnavailable("offline test")
+        # issue #5: 蓄積ストア（隔離前は実ユーザーの calendar_store.json）が温かいと
+        # space_calendar は天体暦をロードせず成功し、このテストが時限式に落ちていた。
+        # 空の一時ストア＋通信断で「未計算の月を要求した」状態にして検証する。
+        import requests
+        import tempfile
+        from space_finder_mcp import calendar_store
+
+        def no_net(*a, **k):
+            raise requests.ConnectionError("offline test")
+
+        tmp = tempfile.TemporaryDirectory()
+        saved_store = calendar_store.STORE_PATH
+        saved_get, saved_req = requests.get, requests.Session.request
+        calendar_store.STORE_PATH = os.path.join(tmp.name, "calendar_store.json")
+        requests.get, requests.Session.request = no_net, no_net
+        try:
+            self._boundary_checks(err, mock)
+        finally:
+            calendar_store.STORE_PATH = saved_store
+            requests.get, requests.Session.request = saved_get, saved_req
+            tmp.cleanup()
+
+    def _boundary_checks(self, err, mock):
+        from space_finder_mcp import (
+            ground_view,
+            solar_eclipse,
+            solar_system,
+            space_calendar,
+        )
 
         with mock.patch.object(ephemeris, "load", side_effect=err):
             # sky_map_with_satellites (ground_view.sky_ground)
@@ -254,6 +283,27 @@ class ServerBoundaryTests(unittest.TestCase):
 
             r_ast = solar_system.solar_system_now(view="asteroid_orbit", asteroid="Ceres")
             self.assertEqual(r_ast.structuredContent["error"], "ephemeris_unavailable")
+
+    def test_computed_month_reuses_cache_without_loading_ephemeris(self):
+        """計算済みの月は天体暦をロードせず、未計算の月だけロードする（#5 の裏面）。"""
+        from unittest import mock
+        from space_finder_mcp import calendar_store as store, space_calendar
+
+        tmp = tempfile.TemporaryDirectory()
+        saved = store.STORE_PATH
+        store.STORE_PATH = os.path.join(tmp.name, "calendar_store.json")
+        try:
+            store.upsert([], "computed:2026-11", window="v1", complete=True, ttl=store.TTL_NEVER)
+            self.assertTrue(store.source_is_fresh("computed:2026-11", store.TTL_NEVER, window="v1"))
+            with mock.patch.object(ephemeris, "load", side_effect=AssertionError("天体暦をロードした")):
+                space_calendar._computed_month(2026, 11, 9.0)      # 例外が出ないこと
+            with mock.patch.object(ephemeris, "load",
+                                   side_effect=ephemeris.EphemerisUnavailable("offline test")):
+                with self.assertRaises(ephemeris.EphemerisUnavailable):
+                    space_calendar._computed_month(2026, 12, 9.0)  # 未計算の月はロードする
+        finally:
+            store.STORE_PATH = saved
+            tmp.cleanup()
 
 
 if __name__ == "__main__":

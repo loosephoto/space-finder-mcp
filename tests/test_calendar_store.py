@@ -96,7 +96,9 @@ class CalendarStoreTests(unittest.TestCase):
     def test_repeat_expansion(self):
         rec, _ = self.store.user_add("毎週の会", dt.date(2026, 10, 8), time_value="9:00", repeat="weekly")
         occ = self.store.expand_user_occurrences(rec, 2026, 10)
-        self.assertEqual([s.day for s, _ in occ], [1, 8, 15, 22, 29])   # 木曜が5回
+        # 開始日（10/8）より前の木曜は出さない（issue #3。旧実装は 10/1 にも並び、
+        # 予定が開始日より前へ遡って見えていた）
+        self.assertEqual([s.day for s, _ in occ], [8, 15, 22, 29])
         rec2, _ = self.store.user_add("単発", dt.date(2026, 10, 8))
         self.assertEqual(len(self.store.expand_user_occurrences(rec2, 2026, 10)), 1)
         self.assertEqual(len(self.store.expand_user_occurrences(rec2, 2026, 11)), 0)
@@ -170,7 +172,7 @@ class CalendarToolTests(unittest.TestCase):
         rec, _ = self.store.user_add("毎週の会", dt.date(2026, 10, 8), time_value="9:00", repeat="weekly")
         drawn, _ = self.cal._assemble(2026, 10, 9.0, None, {})
         occ = [e for e in drawn if e["kind"] == "user"]
-        self.assertEqual(len(occ), 5)
+        self.assertEqual(len(occ), 4)                 # 10/1 は開始日より前（issue #3）
         self.assertEqual({e["key"] for e in occ}, {rec["key"]})
         self.assertIn("毎週", self.cal._event_line(occ[0]))
 

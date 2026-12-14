@@ -1,6 +1,6 @@
 [project]
 name = "space-finder-mcp"
-version = "0.63.5"
+version = "0.64.0"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "宇宙・天文データを横断検索・表示する MCP サーバー（画像・動画・音声・逆引き歴史Q&A・ロケット打ち上げ）"
@@ -28,6 +28,8 @@ dependencies = [
     "sgp4>=2.21",
     "skyfield>=1.49",
     "pillow>=12.3.0",
+    # 座標→IANA 名から日付ごとの UTC オフセットを求める（Windows の zoneinfo は tzdata 必須）
+    "tzdata>=2024.1",
 ]
 
 [project.urls]

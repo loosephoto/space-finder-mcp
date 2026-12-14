@@ -13,6 +13,8 @@ from __future__ import annotations
 import requests
 from mcp.types import CallToolResult, TextContent
 
+from .input_utils import error_brief
+
 UA = {"User-Agent": "space-finder-mcp/0.10 (MCP; CNSA portal status)"}
 
 # ポータル名 -> (URL, 提供内容の概要, 認証の要否)
@@ -60,7 +62,9 @@ def cnsa_status() -> CallToolResult:
             report[name] = {"reachable": True, "http": r.status_code, "url": r.url,
                             "about": cfg["about"], "download_auth": cfg["download_auth"]}
         except requests.RequestException as e:
-            report[name] = {"reachable": False, "error": str(e)[:120],
+            # 本文には短い日本語の説明を出し、生の repr は機械向けの別キーに残す
+            report[name] = {"reachable": False, "error": error_brief(e),
+                            "error_detail": str(e)[:200],
                             "about": cfg["about"], "download_auth": cfg["download_auth"]}
 
     ok_count = sum(1 for v in report.values() if v.get("reachable"))

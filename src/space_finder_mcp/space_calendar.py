@@ -47,7 +47,7 @@ from .launch import (
     blocked_left, blocked_message, cached_upcoming_rows,
     fetch_rll_fallback, ll2_headers, note_429, reset_blocked,
 )
-from .solar_eclipse import _load, _local_tz, _resolve_place, _tz_label
+from .solar_eclipse import _load, _local_tz, _local_tz_offline, _resolve_place, _tz_label
 
 LL2 = "https://ll.thespacedevs.com/2.3.0"
 NASA_EVENT_API = "https://www.nasa.gov/wp-json/wp/v2/event"
@@ -692,6 +692,10 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
     if res is None:
         return _err("観測地を解決できませんでした: {!r}。地名を変えるか lat/lon を数値で指定してください".format(place))
     la, lo = res
+    # 表示名は座標を優先する（places.resolve_place は lat/lon を優先するため）
+    place_ja = ("緯度{:.2f}°・経度{:.2f}°".format(la, lo)
+                if lat is not None and lon is not None
+                else (str(place) if place else "東京"))
     off = _local_tz(la, lo)
     today = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=off)).date()
     year_i = year_i or today.year
@@ -705,6 +709,10 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
                     "year/month をこの範囲内で指定してください（受け取った値: {}年{}月）"
                     .format(EPH_MIN_UTC.strftime("%Y-%m"), EPH_MAX_UTC.strftime("%Y-%m"),
                             year_i, month_i))
+    # 組み立て・描画は対象月のオフセットで行う（DST のある地域で「いま」の値を
+    # 別の月に使い回すと、その月の現地時刻が 1 時間ずれる）。year/month の検証が
+    # 済んでから引く（範囲外の年で datetime() が ValueError を投げないように）
+    off = _local_tz(la, lo, when=dt.datetime(year_i, month_i, 15, 12))
     kinds_set, kerr = _parse_kinds(kinds)
     if kerr:
         return _err(kerr)
@@ -718,7 +726,7 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
     drawn, tray = _assemble(year_i, month_i, off, kinds_set, corr)
     tz_label = _tz_label(off)
     try:
-        img, verify = _render(year_i, month_i, place, tz_label, off, drawn, tray, warnings)
+        img, verify = _render(year_i, month_i, place_ja, tz_label, off, drawn, tray, warnings)
     except EphemerisUnavailable as ex:          # 取得手順つきの文面をそのまま返す
         return error_result(ex)
     except Exception as ex:                     # 描画そのものの失敗はエラー結果にする
@@ -786,7 +794,7 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
                               mimeType="image/png",
                               altText="{}年{}月 宇宙・天文イベントカレンダー（{}）".format(year_i, month_i, place))],
         structuredContent={
-            "year": year_i, "month": month_i, "place": place, "lat": la, "lon": lo,
+            "year": year_i, "month": month_i, "place": place_ja, "lat": la, "lon": lo,
             "tz_label": tz_label, "tz_offset": off, "kinds": sorted(kinds_set) if kinds_set else "all",
             "events": [{k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else v)
                         for k, v in e.items()} for e in drawn],
@@ -914,7 +922,8 @@ def calendar_events(year: Optional[int] = None, month: Optional[int] = None, pla
                     .format(place, str(ex)[:120]))
     if res is None:
         return _err("観測地を解決できませんでした: {!r}".format(place))
-    off = _local_tz(res[0], res[1])
+    # この経路は「外部APIを呼ばない」契約なので、オフセットも通信せずに決める
+    off = _local_tz_offline(res[0], res[1])
     today = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=off)).date()
     year_i = as_int(year, today.year)
     month_i = as_int(month, today.month)

@@ -53,7 +53,7 @@ def parse_cloud_cover(value) -> tuple[Optional[float], Optional[str]]:
 
 def expand_datetime(value) -> str:
     """日付のみの指定（YYYY-MM-DD / YYYY-MM / YYYY、"/" 区切りの start/end）を
-    RFC3339 の full timestamp へ展開する。
+    RFC3339 の full timestamp へ展開する。余分な区切り・開始 > 終了は None。
 
     CDSE（Copernicus）と AWS Earth Search は date-only を 400 で拒否する（実測:
     "invalid datetime separator, expected `T`" / "does not match RFC3339 format"）。
@@ -67,27 +67,12 @@ def expand_datetime(value) -> str:
     if "T" in v:
         return v
     parts = [p.strip() for p in v.split("/")]
-
-    def _bounds(part):
-        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", part)
-        if m:
-            try:
-                _dt.date(*(int(x) for x in m.groups()))
-            except ValueError:
-                return None
-            return part + "T00:00:00Z", part + "T23:59:59Z"
-        m = re.match(r"^(\d{4})-(\d{2})$", part)
-        if m:
-            y, mo = int(m.group(1)), int(m.group(2))
-            try:
-                last = calendar.monthrange(y, mo)[1]
-            except ValueError:
-                return None
-            return f"{part}-01T00:00:00Z", f"{part}-{last:02d}T23:59:59Z"
-        m = re.match(r"^(\d{4})$", part)
-        if m:
-            return part + "-01-01T00:00:00Z", part + "-12-31T23:59:59Z"
+    # 3 つ以上（"2026-01/2026-02/2026-03"）は誤入力。旧実装は 3 つ目以降を
+    # 黙って捨て、範囲の終わりが 2026-02 になるまま送っていた。
+    if len(parts) > 2:
         return None
+
+    _bounds = _date_bounds
 
     if len(parts) == 1:
         b = _bounds(parts[0])
@@ -104,4 +89,49 @@ def expand_datetime(value) -> str:
         return None
     a = b1[0] if b1 else parts[0]
     b = b2[1] if b2 else parts[1]
+    # 開始 > 終了（"2026-05/2026-02"）は 0 件になるだけで理由が分からないので弾く
+    if b1 and b2 and a > b:
+        return None
     return f"{a}/{b}"
+
+
+def _date_bounds(part: str):
+    """日付のみの指定（YYYY-MM-DD / YYYY-MM / YYYY）→ (開始, 終了) の RFC3339。"""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", part)
+    if m:
+        try:
+            _dt.date(*(int(x) for x in m.groups()))
+        except ValueError:
+            return None
+        return part + "T00:00:00Z", part + "T23:59:59Z"
+    m = re.match(r"^(\d{4})-(\d{2})$", part)
+    if m:
+        y, mo = int(m.group(1)), int(m.group(2))
+        try:
+            last = calendar.monthrange(y, mo)[1]
+        except ValueError:
+            return None
+        return f"{part}-01T00:00:00Z", f"{part}-{last:02d}T23:59:59Z"
+    m = re.match(r"^(\d{4})$", part)
+    if m:
+        return part + "-01-01T00:00:00Z", part + "-12-31T23:59:59Z"
+    return None
+
+
+def datetime_error(value) -> tuple:
+    """`expand_datetime` が None を返した理由を (エラーコード, 文面) にする。
+
+    区切りの余分・開始 > 終了は "bad datetime"（形式の誤り）、存在しない暦日は
+    従来どおり "bad date"（既存のエラー契約を変えない）。
+    """
+    v = str(value or "").strip()
+    parts = [p.strip() for p in v.split("/")]
+    if len(parts) > 2:
+        return "bad datetime", ("datetime は '開始/終了' の 2 つまでで指定してください"
+                               "（受け取った値: {}）".format(v[:80]))
+    if len(parts) == 2 and parts[0] and parts[1]:
+        b1, b2 = _date_bounds(parts[0]), _date_bounds(parts[1])
+        if b1 and b2:
+            return "bad datetime", ("datetime の開始が終了より後になっています（{} > {}）"
+                                    .format(b1[0], b2[1]))
+    return "bad date", "datetime の日付が存在しません（受け取った値: {}）".format(v[:80])

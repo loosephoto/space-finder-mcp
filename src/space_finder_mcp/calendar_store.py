@@ -380,7 +380,13 @@ def expand_user_occurrences(rec: dict, year: int, month: int) -> list:
         except ValueError:
             span_days = 1
 
+    base_date = dt.date(base.year, base.month, base.day)
+
     def emit(day_start: dt.date):
+        # 開始日より前の回は出さない（旧実装は daily/weekly/monthly/yearly が
+        # 開始前の年・月にも並び、予定が過去へ遡って見えていた）
+        if day_start < base_date:
+            return
         if first <= day_start <= last:
             s = dt.datetime.combine(day_start, base.time())
             e = (dt.datetime.combine(day_start + dt.timedelta(days=span_days - 1), base.time())

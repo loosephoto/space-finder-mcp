@@ -13,7 +13,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_DAILY, TTL_SHORT, ttl_cache, is_empty_result, is_error_result
-from .stac_common import expand_datetime, parse_bbox, parse_cloud_cover
+from .stac_common import datetime_error, expand_datetime, parse_bbox, parse_cloud_cover
 from .input_utils import as_int, as_list, json_object, error_brief
 
 STAC = "https://stac.dataspace.copernicus.eu/v1"
@@ -110,10 +110,10 @@ def copernicus_search(collection: str = "sentinel-2-l2a", bbox: Optional[str] = 
         # CDSE は date-only を 400 で拒否する（"invalid datetime separator, expected `T`"）
         dt_exp = expand_datetime(datetime)
         if dt_exp is None:
+            code, why = datetime_error(datetime)
             return CallToolResult(
-                content=[TextContent(type="text",
-                                     text="datetime の日付が存在しません（受け取った値: {}）".format(datetime))],
-                structuredContent={"error": "bad date", "datetime": str(datetime)},
+                content=[TextContent(type="text", text=why)],
+                structuredContent={"error": code, "datetime": str(datetime)},
             )
         body["datetime"] = dt_exp
     cloud, cloud_err = parse_cloud_cover(max_cloud_cover)
