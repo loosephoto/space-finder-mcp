@@ -64,6 +64,8 @@ from . import cds as _cds
 from . import exoplanet as _exo
 from . import qzss as _qzss
 from . import ephemeris as _ephemeris
+from . import gwosc as _gwosc
+from . import hapi_client as _hapi
 
 # ---- ネイティブ拡張は「起動前に」import しておく（重要） ----
 # numpy / skyfield を**ツール実行時**（イベントループが動き出した後）に import
@@ -313,6 +315,12 @@ _reg(_eodash.eodashboard_detail)
 
 # ---- 宇宙天気 (NASA DONKI, キーは NASA_API_KEY 任意) ----
 _reg(_donki.space_weather)
+
+# ---- 太陽・地球磁気・太陽風 時系列 (HAPI 2.x/3.x: 京大WDC / NOAA NCEI / ESA VirES / NASA CDAS, 認証不要) ----
+_reg(_hapi.heliophysics_timeseries)
+
+# ---- 重力波イベント (GWOSC API v2: LIGO/Virgo/KAGRA, 認証不要・CC BY 4.0) ----
+_reg(_gwosc.gw_events)
 
 
 # ---- 天体異常系 (JPL SSD/CNEOS: 火球・小惑星接近・衝突リスク, 認証不要・APIキー不要) ----

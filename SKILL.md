@@ -1,6 +1,6 @@
 ---
 name: space-finder-mcp
-description: 宇宙・天文・地球観測データを横断検索するMCPサーバー。NASA/ESA/JAXA/ISRO/CSA/INPE/UK/CNSA/CelesTrak/JPL/Wikidata/Open-Meteo と MAST（JWST・ハッブル等の観測アーカイブ）・NASA GCN（過渡天体速報）・JPL CNEOS（火球・小惑星接近・衝突リスク）および学術文献（OpenAlex/Crossref/NTRS/JAXAリポジトリ/J-STAGE/CiNii）および SIMBAD / VizieR（CDS の天体カタログ）・NASA Exoplanet Archive（系外惑星）・みちびき（QZSS の精密軌道）を統合した67ツール。衛星画像・軌道マップ・日食パネル・月齢マップを画像で返し、構造化JSONも同時に提供。
+description: 宇宙・天文・地球観測データを横断検索するMCPサーバー。NASA/ESA/JAXA/ISRO/CSA/INPE/UK/CNSA/CelesTrak/JPL/Wikidata/Open-Meteo と MAST（JWST・ハッブル等の観測アーカイブ）・NASA GCN（過渡天体速報）・JPL CNEOS（火球・小惑星接近・衝突リスク）および学術文献（OpenAlex/Crossref/NTRS/JAXAリポジトリ/J-STAGE/CiNii）および SIMBAD / VizieR（CDS の天体カタログ）・NASA Exoplanet Archive（系外惑星）・みちびき（QZSS の精密軌道）を統合した69ツール。衛星画像・軌道マップ・日食パネル・月齢マップを画像で返し、構造化JSONも同時に提供。
 category: space
 ---
 
@@ -25,7 +25,7 @@ category: space
 - 打ち上げ: Launch Library 2
 - 図法・画像素材: NASA Blue Marble、NASA Trek WMTS（月・火星・水星・タイタン・ベスタ・ケレス）
 
-## ツール一覧（67種）
+## ツール一覧（69種）
 
 | ツール | できること | データ源 | 認証 |
 |:--|:--|:--|:--|
@@ -59,6 +59,8 @@ category: space
 | `astronomy_news` | 最新の天文ニュース・「今週の星空ガイド」を取得（観測/ニュース絞込可）。取得不可時は他ソースへ自動フォールバック | Sky & Telescope / Universe Today / NASA / Phys.org RSS | 不要 |
 | `object_lookup` | 天体名（和名可）から **SIMBAD で素性**（種別・スペクトル型・年周視差・固有運動・等級）と周辺天体を返す | SIMBAD TAP (CDS) | 不要 |
 | `catalog_search` | **VizieR の観測星表**（2MASS / Gaia DR3 / AllWISE / Pan-STARRS1 / SDSS 等）を天体名または座標で円錐検索（列名・単位は星表のまま） | VizieR ASU (CDS) | 不要 |
+| `gw_events` | 重力波観測イベント（LIGO/Virgo/KAGRA）のカタログ・詳細・GCN 連携 | GWOSC API v2 | 不要（CC BY 4.0） |
+| `heliophysics_timeseries` | 宇宙天気・地磁気・太陽風のカタログ・時系列（4 機関・4,951 件） | HAPI 2.x/3.x（京大WDC / NOAA NCEI / ESA VirES / NASA CDAS） | 不要 |
 | `exoplanet_search` | **系外惑星**を恒星名・発見方法・恒星距離・発見年・地球類似条件で検索 | NASA Exoplanet Archive (TAP) | 不要 |
 | `mars_rover_status` | 火星探査ローバー（キュリオシティ等）の現在の状況・天気・ソルを表示 | NASA Mars Weather | 不要 |
 | `power_climate` | 任意地点の過去の気候・太陽エネルギー統計（気温・日射量・風速） | NASA POWER | 不要 |
@@ -239,7 +241,7 @@ uv run space-finder-mcp          # stdio サーバーとして起動
 - 応答の`content`には、インライン画像を描画できないクライアント向けに
   `🖼️ [生成した画像を開く](file:///…)` のリンクが先頭に入ります（回答時はそのまま提示）。
 
-実装メモ（このサーバーを改修する場合）: 全67ツールは `server.py` の `_reg()` で登録し、
+実装メモ（このサーバーを改修する場合）: 全69ツールは `server.py` の `_reg()` で登録し、
 本体は `anyio.to_thread` のワーカースレッドで実行します（元の同期関数は
 `tool.fn.sync_fn` に残るので、検証スクリプトは同期呼び出しのまま使えます）。検査は
 `scripts/check-tools.py --concurrency`（single-flight・スレッド逃がし・混在並列）と
@@ -277,7 +279,7 @@ uv run python scripts/check-tools.py --figures        # 描画系の図の注記
 uv run python scripts/check-tools.py --media-links    # 画像/音声/動画の「リンク先行」を検査
 uv run python scripts/check-tools.py --concurrency    # 並列ツール呼び出し（single-flight・スレッド逃がし）を検査
 uv run python scripts/check-tools.py --stdio          # 実クライアント経路(stdio)で代表ツールが応答するか検査
-uv run python scripts/check-tools.py                  # 全67ツール実呼び出し（数分、exit 1 で失敗）
+uv run python scripts/check-tools.py                  # 全69ツール実呼び出し（数分、exit 1 で失敗）
 ```
 
 **MCPサーバーはホットリロードなし** — `src/` 変更後はクライアント再起動が必要です。
@@ -326,6 +328,7 @@ uv run python scripts/check-tools.py                  # 全67ツール実呼び�
 - リポジトリ: https://github.com/loosephoto/space-finder-mcp
 
 ## 更新履歴
+- v0.67.0 — **重力波（GWOSC API v2）＋ HAPI 共通クライアント追加（67→69 ツール）**: ①`gw_events`（`gwosc.py`）を追加（GWTC-6.0 含む 19 カタログ・492 イベント・検出器絞り込み・個別イベント詳細と GCN Circular/Notice リンク、認証不要・CC BY 4.0）。②`heliophysics_timeseries`（`hapi_client.py`）を追加（京都大学 WDC 地磁気 1,050 件・NOAA NCEI 74 件・ESA VirES Swarm 174 件・NASA CDAS 3,653 件の計 4,951 データセットを HAPI 2.x/3.x パラメータ自動切替で横断、認証不要）。
 - v0.66.0 — **CDSE 新 OpenSearch STAC 移行・学術文献 4 ソース追加（Phase 1）**: ①`copernicus.py` を旧 `stac.dataspace.copernicus.eu/v1`（10 件・Q1 2027 廃止予定）から新 OpenSearch STAC `stac.opensearch.dataspace.copernicus.eu/v1`（STAC 1.1.0・`numberMatched: 784`）へ移行し、`copernicus_collections(limit, query)` で絞り込み対応（旧 ID 廃止の 403/404 案内も追加）。②`literature.py` に認証不要・2026-12 実測 200 OK の 4 ソース（`arxiv`〔旧 406 から回復〕・`openaire`〔Graph v2〕・`inspirehep`・`europepmc`）を追加（`sources=` 明示指定または `all` で利用、`auto` 契約は維持）。ツール本数は 67 のまま。
 - v0.65.0 — **Issues #9〜#31 の修正（全 23 件：データ API・天気／観測判断シート・カレンダーストア・天文計算／タイムゾーン）**: ①**データ API 層**（#21, #22, #25, #26, #27, #28）: `impact_risk` の JPL Sentry 衝突エネルギー（単位 Mt）を 1,000 倍の kt 換算と Mt/kt 併記・原爆比へ修正（`2000 SG344`: 1.05 Mt / 1,047 kt・約 69.8 倍）。`sat_tle` で JSON 配列応答を `json_object()` が空辞書へ潰していた不具合を `_parse_response_json()` へ変更し正常配列を保持（エラー辞書・非 JSON は代替源へフォールバック）。`exoplanet_search` に LIKE 専用エスケープヘルパー `_like_lit()` を新設し `%` ワイルドカードを復活（`TRAPPIST` で 7 件取得）。Earth Search / Copernicus / INPE の STAC 雲量フィルタを `<=` / `lte` に統一（雲量上限 0% で Earth Search 0→38 件）。`neo_close_approach` のカレンダー蓄積時刻を Skyfield 同梱 timescale で TDB→UTC（`jd` 優先）換算。`constellation_now` で `place` 指定時は座標より地名を優先解決。②**天気・観測判断シート層**（#17, #18, #19, #29, #30, #31）: `astronomy_weather` で `place` を緯度経度より優先解決し、観測地の現地現在時刻に基づき終了済みの観測好機を除外（生予報 JSON のみキャッシュして進行中・終了判定を都度再計算）、1 時間枠の終了時刻 `end` を `最終スロット+1時間` に統一して欠損ギャップで窓を分離、部分欠測・短い配列・キー欠落でも例外を出さず条件外に整理。`observing_sheet` で選択帯域（`water_vapor` B08 / `visible` B03 等）の見出し・読み方・説明を動的に反映し、月の出を各夜の `18:00〜翌06:00` 窓に日付照合して描画。③**カレンダーストア・ユーザー予定**（#9, #10, #11, #12, #23, #24）: `calendar_store` に OS ファイルロック（Windows `msvcrt` / POSIX `fcntl`）＋厳密読込 `_load_strict()`＋`_upsert_checked()` を導入し、保存失敗の握り潰し・読取失敗／破損／未対応版での空上書き・複数プロセス同時書込時の更新消失（lost update）を防止。`calendar_event_remove` の日付指定を厳密な `YYYY-MM-DD` 完全一致に修正。月・年をまたぐ複数日繰り返し予定を翌月にも展開し、本文表の単発終了日欠落と 4 列はみ出しを修正。④**カレンダー天文計算・TZ・過去月・地点名**（#13, #14, #15, #16, #20）: 過去月・保持期限境界月の天文計算を永続保存と分離し `prune()` 時に期限切れ `computed:` ソース鮮度も失効させて再検索 0 件を解消。`space_calendar` の本文・図注記・キャプション・altText を `place_ja` に統一。`solar_eclipse._zone_offset` を `astimezone()` ベースへ直し、`space_calendar` / `calendar_events` でイベントごとの UTC 瞬間オフセット換算と DST 切替月ラベル（例 `UTC-5〜UTC-4`）・経度概算の明示を導入。外惑星の合・衝ラベル逆転を修正し、月食判定を `skyfield.eclipselib.lunar_eclipses` へ切替（2031 年 11 月の誤月食を除去、キャッシュ窓を `COMPUTED_WINDOW="v2"` へ版上げし旧 `v1` データを自動置換）。回帰テスト `tests/test_issues_9_to_31.py`（21 件）を追加。
 - v0.64.0 — **Issues #3〜#8 の修正（繰り返し予定の開始日・タイムゾーンの DST・一覧の通信・地点表示・STAC の期間検証）**: ①`calendar_store.expand_user_occurrences` が**開始日より前の回**も展開していた（実測: 2027-01-15 開始の daily/weekly/monthly/yearly が 2026-01 に 31/5/1/1 件並び、2027 年も 1 日から出た）→ 開始日を下限にする（`tests/test_calendar_store.py` の「開始前の木曜も含む」期待 5→4 件も更新）。②タイムゾーンのオフセットを**「いま」の値で丸めて使い回していた**ため、DST のある地域で夏と冬が 1 時間ずれていた（実測: ニューヨーク 2026-01 と 2026-07 がどちらも UTC-5。OS の tz データでは -5/-4）→ Open-Meteo が返す IANA 名（`timezone`）を座標キーで `cache/tz_names.json` に保存し、`zoneinfo`（依存に `tzdata` を追加）で**日付ごと**にオフセットを引く。`moon_phase` / `solar_eclipse` / `space_calendar` は対象月・対象日の値で描画し、DST を跨ぐ期間の `tz_label` は「UTC-5〜UTC-4」。③`calendar_events` が「外部APIを呼ばない」契約に反して Open-Meteo へ 1 回出ていた（実測: コールド起動で forecast への GET 1 回）→ 通信しない `_local_tz_offline()`（メモリ／ディスクの IANA 名 → zoneinfo、無ければ経度/15 の概算）。④`moon_phase_map(place=…, lat=…, lon=…)` が**計算は座標・題名は地名**で食い違っていた → 座標を指定したら表示も座標（`space_calendar` も同じ規則、`solar_eclipse_series` も同様）。⑤`stac_common.expand_datetime` が 3 つ以上の区間（`2026-01/2026-02/2026-03`）の 3 つ目を黙って捨て、開始 > 終了もそのまま送っていた → どちらも `error="bad datetime"` で **HTTP を出さずに**拒否。⑥`tests/test_ephemeris_download.py` の天体暦失敗テストが実ユーザーの蓄積ストアに依存し、温かいと `space_calendar` が天体暦を読まずに成功して落ちていた（issue #5）→ 一時ストア＋通信断で隔離し、キャッシュ再利用は別テストに分離。回帰テスト 12 件を `tests/test_audit_fixes.py` に追加（旧実装で 9 件が赤）。

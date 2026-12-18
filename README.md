@@ -16,7 +16,7 @@
 ## 🧭 この README の読み進め方
 
 - **初めて使う**：できること・できないこと → インストール → MCPクライアントへの登録 → 会話での頼み方。
-- **ツールを探す**：ツール一覧（67本）→ ツール詳細。
+- **ツールを探す**：ツール一覧（69本）→ ツール詳細。
 - **図や出力を読む**：出力の読み方 → 図の注記（figure/1）→ 応答方式。
 - **動かない・結果がおかしい**：つまずいたとき → 開発・検証。
 - **開発・データを触る**：開発・検証 → CLAUDE.md / AGENTS.md / `.claude/rules/`。
@@ -133,7 +133,7 @@ Hermes Agent のようなリッチなクライアントは `ImageContent` をそ
 
 ## 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.66.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.66.0)）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.67.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.67.0)）。
 
 **README では履歴を二重管理しません** — 同じ内容を2か所に書くと必ず片方が古くなるため、変更点はリリース時に GitHub Releases の本文へ書きます（手順は [`CLAUDE.md`](CLAUDE.md) の「リリース手順」）。
 
@@ -330,7 +330,7 @@ codex mcp list
 |:--|:--|
 | [`CLAUDE.md`](CLAUDE.md) | Claude Code 用プロジェクトガイド（セットアップ・規約・検証・リリース手順） |
 | [`AGENTS.md`](AGENTS.md) | Codex など `AGENTS.md` を読むエージェント向けガイド |
-| [`SKILL.md`](SKILL.md) | エージェント向けスキル定義（67ツールの仕様・使用例・キャッシュ・注意事項） |
+| [`SKILL.md`](SKILL.md) | エージェント向けスキル定義（69ツールの仕様・使用例・キャッシュ・注意事項） |
 | [`.claude/rules/`](.claude/rules/) | 開発規約（コーディング・検証ゲート・データ出典） |
 
 ### Hermes Agent
@@ -432,22 +432,22 @@ M31 をアルマ望遠鏡で観測したデータはある？
 
 ## 🛠️ ツール一覧
 
-登録ツールは **67本**。カテゴリ別の内訳:
+登録ツールは **69本**。カテゴリ別の内訳:
 
 | カテゴリ | 本数 | 補足 |
 |:--|--:|:--|
 | 宇宙・天文イベントカレンダー | 4 | `space_calendar` / `calendar_events` / `calendar_event_add` / `calendar_event_remove` |
 | ロケット打ち上げ・逆引き | 4 | 打ち上げ予定（世界・中国・ロシア）と「最初/記録」の逆引き |
-| NASA 日次・宇宙天気 | 3 | APOD・NEO・宇宙天気 |
+| NASA 日次・宇宙天気 | 4 | APOD・NEO・宇宙天気・HAPI時系列（`heliophysics_timeseries`） |
 | メディア（画像/音声/動画） | 3 | NASA Image & Video Library ほか |
 | 各国宇宙機関・地球観測 | 20 | うち **AWS Earth Search 2本**（`stac_collections` / `stac_search`） |
 | 衛星・軌道 | 6 | TLE・地上軌道・ISS/天宮の現在位置ほか |
 | 天体位置・画像合成 | 7 | 太陽系俯瞰・星空・日食・月齢・カレンダー画像ほか |
-| 観測支援・天文データ | 14 | うち **観測判断シート 1本**（`observing_sheet`）・**天体カタログ 2本**（`object_lookup` / `catalog_search`）・**系外惑星 1本**（`exoplanet_search`） |
+| 観測支援・天文データ | 15 | うち **観測判断シート 1本**（`observing_sheet`）・**天体カタログ 2本**（`object_lookup` / `catalog_search`）・**系外惑星 1本**（`exoplanet_search`）・**重力波 1本**（`gw_events`） |
 | 気象衛星リアルタイム画像 | 1 | `weather_satellite_now` |
 | 天体異常系 | 3 | 火球・接近・衝突リスク |
 | 学術文献 | 2 | OpenAlex/Crossref・NTRS/J-STAGE/CiNii |
-| **合計** | **67** | 全ツールを実呼び出しで検証済み |
+| **合計** | **69** | 全ツールを実呼び出しで検証済み |
 
 外部APIの障害・レート制限時は、例外ではなく `CallToolResult` のエラーとして返します。
 
@@ -490,6 +490,8 @@ M31 をアルマ望遠鏡で観測したデータはある？
 | `alma_search` | ALMA（アルマ望遠鏡）科学アーカイブの観測データ検索（観測対象・座標・周波数帯・公開/要権限） | ALMA Science Archive (NAOJ, IVOA TAP) | 不要 |
 | `object_lookup` | **天体の素性を SIMBAD から引く**。天体名（**和名可**・Sesame で英語名へ展開）から主名・天体種別・スペクトル型・**年周視差（→ pc / 光年）**・固有運動・視線速度・参考文献数・**等級（U/B/V/R/I/J/H/K）**を返す。`neighbors` で**周辺天体を角距離順**に列挙。⚠️ SIMBAD の ADQL は `ORDER BY DISTANCE()` 非対応のため距離順はサーバー側で計算 | SIMBAD TAP (CDS) | 不要 |
 | `catalog_search` | **観測星表の円錐検索（VizieR）**。2MASS / Gaia DR3・EDR3 / ヒッパルコス / AllWISE / unWISE / Pan-STARRS1 / SDSS DR16・DR12 / NGC を、天体名（和名可）または座標から検索し、**星表の列名・単位そのまま**で返す（生の表名 `II/246/out` も可）。**未知の星表は推測せず候補を提示して停止**。⚠️ 半径は**分**指定（0.1分＝6秒が下限） | VizieR ASU (CDS) | 不要 |
+| `gw_events` | 重力波観測イベント（LIGO/Virgo/KAGRA）のカタログ一覧・個別詳細・GCN 連携リンク | GWOSC API v2 | 不要（CC BY 4.0） |
+| `heliophysics_timeseries` | 宇宙天気・地磁気・太陽風のカタログ検索と時系列データ取得（4 機関・4,951 件横断） | HAPI 2.x/3.x（京大WDC / NOAA NCEI / ESA VirES / NASA CDAS） | 不要 |
 | `exoplanet_search` | **系外惑星（NASA Exoplanet Archive）**。恒星名／惑星名の部分一致（**和名は「ケプラー22」→ Kepler-22 b のように英字名へ展開**）・発見方法（日本語可）・恒星距離・発見年・地球類似条件（半径0.5〜2 R⊕・平衡温度200〜320 K）で検索し、軌道周期・軌道長半径・半径・質量・平衡温度・恒星型・距離・TIC/Gaia ID を返す。0件時は**候補の恒星名**を提示。出典 DOI `10.26133/NEA12` | NASA Exoplanet Archive (TAP) | 不要 |
 | `space_literature_search` | **惑星科学・宇宙の一次文献（論文・技術報告）を横断検索**して根拠（DOI付き）を返す。OpenAlex（要旨・被引用数・OAリンク）・Crossref・NASA NTRS（技術報告＋PDF）・JAXAリポジトリ・J-STAGE・CiNii Research・Zenodo・DataCite・arXiv・OpenAIRE Graph v2・INSPIRE-HEP・Europe PMC を横断し、DOI/タイトルの重複を統合。**日本語クエリは語彙辞書＋和名テーブルで英語語へ置換してから英語圏ソースへ投げる**（実測: OpenAlex/Crossref は日本語クエリだと無関係な文献を返すため）。`sort`（関連度/被引用数/年）・`year_from`/`year_to`・`min_citations`・`open_access_only`・`planetary_only`（惑星科学概念に限定）・`sources` で絞り込み。⚠️ 返すのは**文献（書誌）**で観測データではない（観測は `mast_observations` / `alma_search` / `cadc_observations`） | OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii / Zenodo / DataCite | 不要（`ADS_API_KEY`・`S2_API_KEY`・`WOS_API_KEY` を設定すると ADS・Semantic Scholar・WoS も使う） |
 | `planetary_evidence` | **天体（惑星・衛星・小天体・探査機）の文献的な裏づけをまとめて返す**。①名前解決（Sesame/CDS で和名→英語名→座標）と、②その天体の文献を**英語圏＋日本語の両方**から集めて提示（既定は被引用数順。**惑星科学概念で絞った OpenAlex を上位に置く**＝実測「火星」で MOLA / OMEGA-Mars Express / ALH84001 が上位に来る）。⚠️ 太陽系天体は時刻で位置が変わるため固定座標を持たない旨を `caveats` に明記 | OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii ＋ Sesame/CDS | 不要 |
@@ -1238,7 +1240,7 @@ KANBAN のワーカーから使うときは、**ワーカーのプロファイ�
 # 1. 構文チェック
 uv run python -m compileall -q src/space_finder_mcp
 
-# 2. 全67ツールを実呼び出し（例外漏れ・structuredContent欠落・タイムアウトを検出。数分）
+# 2. 全69ツールを実呼び出し（例外漏れ・structuredContent欠落・タイムアウトを検出。数分）
 uv run python scripts/check-tools.py
 
 # 3. ネットワーク全断を注入して「例外が外へ漏れないか」を検査
@@ -1284,7 +1286,9 @@ hermes mcp test space-finder-mcp
 src/space_finder_mcp/
 ├── __init__.py          # main() → mcp.run()
 ├── __main__.py          # python -m space_finder_mcp 用の入口
-├── server.py            # FastMCP サーバー定義・67ツール登録
+├── server.py            # FastMCP サーバー定義・69ツール登録
+├── gwosc.py             # gw_events（GWOSC API v2・重力波）
+├── hapi_client.py       # heliophysics_timeseries（HAPI 2.x/3.x・京大WDC/NOAA/ESA/NASA）
 ├── stac_common.py       # STAC系共通の入力検証ヘルパー（bbox/雲量。ツール定義なし）
 ├── input_utils.py       # 引数の防御的数値変換 as_int/as_float（不正値でも例外を漏らさない）
 ├── img_common.py        # 画像合成の共通ヘルパー（フォント探索/JPEG化/アンチメリジアン分割。ツール定義なし）
@@ -1364,7 +1368,7 @@ src/space_finder_mcp/
 space-finder-mcp/
 ├── CLAUDE.md                # Claude Code 用プロジェクトガイド
 ├── AGENTS.md                # Codex など AGENTS.md を読むエージェント向け
-├── SKILL.md                 # エージェント向けスキル定義（67ツール仕様）
+├── SKILL.md                 # エージェント向けスキル定義（69ツール仕様）
 ├── mcp.json                 # MCPクライアント設定の例
 ├── .env.example             # 環境変数の例（NASA_API_KEY は任意）
 ├── .claude/rules/           # 開発規約（coding-conventions / testing-and-verification / data-and-sources）
