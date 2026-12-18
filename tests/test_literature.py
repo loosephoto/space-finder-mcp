@@ -323,5 +323,118 @@ class LiteratureTests(unittest.TestCase):
         self.assertIn("JAXA Research and Development Repository", sc["credit"])
 
 
+
+ARXIV_XML_OK = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <entry>
+    <id>http://arxiv.org/abs/2612.29439v1</id>
+    <title>Atmosphere of   Hot Jupiter WASP-39b</title>
+    <summary>We report transmission spectroscopy results.</summary>
+    <published>2026-12-17T18:59:43Z</published>
+    <author><name>Stefan Pelletier</name></author>
+    <author><name>David Ehrenreich</name></author>
+    <arxiv:doi>10.3847/1538-3881/test01</arxiv:doi>
+    <link rel="alternate" type="text/html" href="https://arxiv.org/abs/2612.29439v1"/>
+    <link title="pdf" type="application/pdf" href="https://arxiv.org/pdf/2612.29439v1"/>
+  </entry>
+</feed>"""
+
+OPENAIRE_JSON = {"results": [{
+    "mainTitle": "Subsurface Ocean on Europa",
+    "publicationDate": "2023-05-01",
+    "type": "publication",
+    "pids": [{"scheme": "doi", "value": "10.1000/openaire.1"}],
+    "authors": [{"fullName": "Alice Smith"}],
+    "container": {"name": "Icarus"},
+    "bestAccessRight": {"label": "OPEN"},
+    "descriptions": ["Europa ocean evidence."],
+    "instances": [{"urls": ["https://example.org/europa"]}],
+}]}
+
+INSPIRE_JSON = {"hits": {"hits": [{
+    "id": 1706018,
+    "metadata": {
+        "titles": [{"title": "GWTC-1: A Gravitational-Wave Transient Catalog"}],
+        "authors": [{"full_name": "Abbott, B. P."}],
+        "earliest_date": "2019-09-10",
+        "dois": [{"value": "10.1103/PhysRevX.9.031040"}],
+        "arxiv_eprints": [{"value": "1811.12907"}],
+        "citation_count": 4913,
+        "publication_info": [{"journal_title": "Phys.Rev.X"}],
+        "abstracts": [{"value": "Gravitational waves from compact binary coalescences."}],
+    },
+}]}}
+
+EUROPEPMC_JSON = {"resultList": {"result": [{
+    "source": "MED",
+    "id": "43127672",
+    "title": "Search for Life on Mars",
+    "authorList": {"author": [{"fullName": "Jane Doe"}]},
+    "pubYear": "2026",
+    "doi": "10.1177/15311074261484868",
+    "citedByCount": 12,
+    "isOpenAccess": "Y",
+    "journalInfo": {"journal": {"title": "Astrobiology"}},
+    "abstractText": "Biosignatures on Mars.",
+}]}}
+
+
+class NewLiteratureSourcesTests(unittest.TestCase):
+    def setUp(self):
+        from space_finder_mcp import literature
+        self.L = literature
+        literature._search_source.cache_clear()
+
+    def test_arxiv_parses_atom_and_handles_406(self):
+        calls = []
+        with mock.patch.object(
+            requests, "get",
+            fake_get({"export.arxiv.org": FakeResp(ARXIV_XML_OK, ctype="application/atom+xml")}, calls),
+        ):
+            res = self.L.search("exoplanet", sources="arxiv", limit=3, sort="date")
+        self.assertEqual(len(res["results"]), 1)
+        rec = res["results"][0]
+        self.assertEqual(rec["source"], "arxiv")
+        self.assertEqual(rec["title"], "Atmosphere of Hot Jupiter WASP-39b")
+        self.assertEqual(rec["doi"], "10.3847/1538-3881/test01")
+        self.assertEqual(rec["pdf_url"], "https://arxiv.org/pdf/2612.29439v1")
+        self.assertEqual(calls[0]["params"]["sortBy"], "submittedDate")
+
+        self.L._search_source.cache_clear()
+        with mock.patch.object(
+            requests, "get",
+            fake_get({"export.arxiv.org": FakeResp("Not Acceptable", status=406, ctype="text/plain")}, []),
+        ):
+            recs, rep = self.L._search_source("arxiv", "exoplanet", 3, None, None, "relevance", False)
+        self.assertEqual(recs, [])
+        self.assertEqual(rep["status"], "error")
+        self.assertIn("406", rep["error"])
+
+    def test_openaire_v2_adapter(self):
+        calls = []
+        with mock.patch.object(requests, "get", fake_get({"api.openaire.eu": json_route(OPENAIRE_JSON)}, calls)):
+            res = self.L.search("Europa ocean", sources="openaire", limit=3, year_from=2020, year_to=2026)
+        self.assertIn("/graph/v2/researchProducts", calls[0]["url"])
+        self.assertEqual(calls[0]["params"]["fromPublicationDate"], "2020-01-01")
+        rec = res["results"][0]
+        self.assertEqual(rec["source"], "openaire")
+        self.assertEqual(rec["doi"], "10.1000/openaire.1")
+        self.assertTrue(rec["open_access"])
+
+    def test_inspirehep_and_europepmc_adapters(self):
+        calls = []
+        handlers = {
+            "inspirehep.net": json_route(INSPIRE_JSON),
+            "www.ebi.ac.uk": json_route(EUROPEPMC_JSON),
+        }
+        with mock.patch.object(requests, "get", fake_get(handlers, calls)):
+            res = self.L.search("gravitational waves", sources="inspirehep,europepmc", limit=5, sort="citations")
+        by_src = {r["source"]: r for r in res["results"]}
+        self.assertEqual(by_src["inspirehep"]["citations"], 4913)
+        self.assertEqual(by_src["inspirehep"]["pdf_url"], "https://arxiv.org/pdf/1811.12907")
+        self.assertEqual(by_src["europepmc"]["venue"], "Astrobiology")
+        self.assertTrue(by_src["europepmc"]["open_access"])
+        self.assertEqual(by_src["europepmc"]["url"], "https://europepmc.org/article/MED/43127672")
+
 if __name__ == "__main__":
     unittest.main()

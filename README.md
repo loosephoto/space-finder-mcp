@@ -133,7 +133,7 @@ Hermes Agent のようなリッチなクライアントは `ImageContent` をそ
 
 ## 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.65.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.65.0)）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.66.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.66.0)）。
 
 **README では履歴を二重管理しません** — 同じ内容を2か所に書くと必ず片方が古くなるため、変更点はリリース時に GitHub Releases の本文へ書きます（手順は [`CLAUDE.md`](CLAUDE.md) の「リリース手順」）。
 
@@ -270,7 +270,7 @@ cp .env.example .env   # 編集して NASA_API_KEY=... を記入（.gitignore �
 
 ### （任意）学術文献APIキー
 
-`space_literature_search` / `planetary_evidence` で利用する追加ソースのキーです。**3つとも任意**で、未設定でも OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii / Zenodo / DataCite は引き続き利用できます。キー未設定のソースはスキップされ、理由を `sources[].note` に返します。
+`space_literature_search` / `planetary_evidence` で利用する追加ソースのキーです。**3つとも任意**で、未設定でも OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii / Zenodo / DataCite / arXiv / OpenAIRE Graph v2 / INSPIRE-HEP / Europe PMC は引き続き利用できます。キー未設定のソースはスキップされ、理由を `sources[].note` に返します。
 
 - `ADS_API_KEY` — NASA ADS の無料トークン。登録して取得し、設定すると ADS の書誌検索を利用できます（上限 5,000 リクエスト/日）。
 - `S2_API_KEY` — Semantic Scholar の API キー。未設定でも検索を試みますが、共有レート制限により HTTP 429 になる場合があります。
@@ -491,7 +491,7 @@ M31 をアルマ望遠鏡で観測したデータはある？
 | `object_lookup` | **天体の素性を SIMBAD から引く**。天体名（**和名可**・Sesame で英語名へ展開）から主名・天体種別・スペクトル型・**年周視差（→ pc / 光年）**・固有運動・視線速度・参考文献数・**等級（U/B/V/R/I/J/H/K）**を返す。`neighbors` で**周辺天体を角距離順**に列挙。⚠️ SIMBAD の ADQL は `ORDER BY DISTANCE()` 非対応のため距離順はサーバー側で計算 | SIMBAD TAP (CDS) | 不要 |
 | `catalog_search` | **観測星表の円錐検索（VizieR）**。2MASS / Gaia DR3・EDR3 / ヒッパルコス / AllWISE / unWISE / Pan-STARRS1 / SDSS DR16・DR12 / NGC を、天体名（和名可）または座標から検索し、**星表の列名・単位そのまま**で返す（生の表名 `II/246/out` も可）。**未知の星表は推測せず候補を提示して停止**。⚠️ 半径は**分**指定（0.1分＝6秒が下限） | VizieR ASU (CDS) | 不要 |
 | `exoplanet_search` | **系外惑星（NASA Exoplanet Archive）**。恒星名／惑星名の部分一致（**和名は「ケプラー22」→ Kepler-22 b のように英字名へ展開**）・発見方法（日本語可）・恒星距離・発見年・地球類似条件（半径0.5〜2 R⊕・平衡温度200〜320 K）で検索し、軌道周期・軌道長半径・半径・質量・平衡温度・恒星型・距離・TIC/Gaia ID を返す。0件時は**候補の恒星名**を提示。出典 DOI `10.26133/NEA12` | NASA Exoplanet Archive (TAP) | 不要 |
-| `space_literature_search` | **惑星科学・宇宙の一次文献（論文・技術報告）を横断検索**して根拠（DOI付き）を返す。OpenAlex（要旨・被引用数・OAリンク）・Crossref・NASA NTRS（技術報告＋PDF）・JAXAリポジトリ・J-STAGE・CiNii Research・Zenodo・DataCite を1回で横断し、DOI/タイトルの重複を統合。**日本語クエリは語彙辞書＋和名テーブルで英語語へ置換してから英語圏ソースへ投げる**（実測: OpenAlex/Crossref は日本語クエリだと無関係な文献を返すため）。`sort`（関連度/被引用数/年）・`year_from`/`year_to`・`min_citations`・`open_access_only`・`planetary_only`（惑星科学概念に限定）・`sources` で絞り込み。⚠️ 返すのは**文献（書誌）**で観測データではない（観測は `mast_observations` / `alma_search` / `cadc_observations`） | OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii / Zenodo / DataCite | 不要（`ADS_API_KEY`・`S2_API_KEY`・`WOS_API_KEY` を設定すると ADS・Semantic Scholar・WoS も使う） |
+| `space_literature_search` | **惑星科学・宇宙の一次文献（論文・技術報告）を横断検索**して根拠（DOI付き）を返す。OpenAlex（要旨・被引用数・OAリンク）・Crossref・NASA NTRS（技術報告＋PDF）・JAXAリポジトリ・J-STAGE・CiNii Research・Zenodo・DataCite・arXiv・OpenAIRE Graph v2・INSPIRE-HEP・Europe PMC を横断し、DOI/タイトルの重複を統合。**日本語クエリは語彙辞書＋和名テーブルで英語語へ置換してから英語圏ソースへ投げる**（実測: OpenAlex/Crossref は日本語クエリだと無関係な文献を返すため）。`sort`（関連度/被引用数/年）・`year_from`/`year_to`・`min_citations`・`open_access_only`・`planetary_only`（惑星科学概念に限定）・`sources` で絞り込み。⚠️ 返すのは**文献（書誌）**で観測データではない（観測は `mast_observations` / `alma_search` / `cadc_observations`） | OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii / Zenodo / DataCite | 不要（`ADS_API_KEY`・`S2_API_KEY`・`WOS_API_KEY` を設定すると ADS・Semantic Scholar・WoS も使う） |
 | `planetary_evidence` | **天体（惑星・衛星・小天体・探査機）の文献的な裏づけをまとめて返す**。①名前解決（Sesame/CDS で和名→英語名→座標）と、②その天体の文献を**英語圏＋日本語の両方**から集めて提示（既定は被引用数順。**惑星科学概念で絞った OpenAlex を上位に置く**＝実測「火星」で MOLA / OMEGA-Mars Express / ALH84001 が上位に来る）。⚠️ 太陽系天体は時刻で位置が変わるため固定座標を持たない旨を `caveats` に明記 | OpenAlex / Crossref / NASA NTRS / JAXAリポジトリ / J-STAGE / CiNii ＋ Sesame/CDS | 不要 |
 | `radio_sources_now` | TART オープン電波望遠鏡が「いま観測できる電波源」（GNSS・静止衛星等）を仰角順に表示 | TART source catalog (NZ) | 不要 |
 | `sky_map_with_satellites` | 指定地の空を**地上から見上げた**画像（既定=地上視点パノラマ: Hipparcos実星表の恒星・天の川・街並み・方位目盛り・惑星・人工衛星。太陽高度で昼/夕方/朝焼け/薄明/夜の空色が変わり、**今は見えない天体は○で位置を示す**。`span`/`az0` で視野、`lp` で光害、`show` で依頼表示を指定。`engine` は互換引数で、旧 `"simple"`/`"accurate"` を渡しても同じ描画（ground）になる） | JPL de421+Skyfield / Hipparcos(VizieR) / CelesTrak+SGP4 | 不要 |
@@ -541,7 +541,10 @@ M31 をアルマ望遠鏡で観測したデータはある？
 | **NASA ADS** | トークン無しは **401**。無料トークン（要登録・5,000req/日）で使える | `ADS_API_KEY` を設定したときだけ使う |
 | **Semantic Scholar** | キー無しは **429**（共有枠。待っても回復しなかった） | `S2_API_KEY` を設定したときだけ使う |
 | **Web of Science（Starter）** | キー無しは **401**。無料枠は登録制・1req/s・50req/日・被引用数なし | `WOS_API_KEY` を設定したときだけ使う |
-| **arXiv API** | 本環境からは UA を変えても **HTTP 406** | **実装しない**（取得できないものを載せない） |
+| **arXiv API** | 2026-12 再実測で **200 OK**（Atom XML）に回復（以前は HTTP 406） | `sources="arxiv"` / `"all"` で使用（406 再発時は非キャッシュ失敗として安全に報告） |
+| **OpenAIRE Graph v2** | 200。論文・データセット・ソフトウェア横断（v1/v3/v4 の GET は 405） | `sources="openaire"` / `"all"` で使用 |
+| **INSPIRE-HEP** | 200。高エネルギー物理・重力波・宇宙論の権威書誌（arXiv/DOI/被引用数） | `sources="inspirehep"` / `"all"` で使用 |
+| **Europe PMC** | 200。アストロバイオロジー・宇宙医学・被引用数 | `sources="europepmc"` / `"all"` で使用 |
 | **JDreamIII / J-GLOBAL** | JDreamIII は JST の**有償**サービス（要契約・API も別契約）。J-GLOBAL WebAPI も MyJ-GLOBAL 登録＋キー交付が必要 | **実装しない**（日本語文献は **J-STAGE / CiNii / JAXAリポジトリ**で代替） |
 
 ---
@@ -635,9 +638,9 @@ A: kind="customer_satellites" で 国・打ち上げ日・質量・ロケット 
 
 ### 🇪🇺 `copernicus_collections` / `copernicus_search` — 欧州 ESA Copernicus
 
-[Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu) の **STAC API**（`stac.dataspace.copernicus.eu/v1`）を利用。Sentinel-1/2/3 ほか地球観測衛星のメタデータを検索できます。
+[Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu) の **新 OpenSearch STAC API**（`stac.opensearch.dataspace.copernicus.eu/v1`・STAC 1.1.0・784 コレクション）を利用。旧 `stac.dataspace.copernicus.eu/v1`（10 件・Q1 2027 廃止予定）から移行済み。Sentinel-1/2 ほか地球観測衛星のメタデータを検索できます。
 
-- `copernicus_collections`: 利用可能なコレクション一覧（Sentinel-2 光学・Sentinel-1 SAR・Sentinel-3 海洋/大気 等）
+- `copernicus_collections`: 利用可能なコレクション一覧（`query=` で 784 件から絞り込み可。`numberMatched` で総件数を表示。旧 `sentinel-3-olci` / `sentinel-5p` は廃止・細分化）
 - `copernicus_search`: コレクション・空間範囲(`bbox`)・日時・雲量上限で衛星画像を検索。`structuredContent` に id/日時/雲量/bbox/プレビューURL を返す
 
 **認証**: 検索とプレビューURL取得は認証不要。画像**ダウンロード**のみ Copernicus Data Space の無料アカウント（OAuth2 client_credentials）が必要です。設定時は環境変数 `CDSE_CLIENT_ID` / `CDSE_CLIENT_SECRET` をサーバー側に設定します（キーはクライアントへ晒さない）。

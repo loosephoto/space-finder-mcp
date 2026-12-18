@@ -25,7 +25,8 @@
 - 任意キー（未設定なら**スキップして理由を返す**）: **NASA ADS**（`ADS_API_KEY`・無料トークン・
   5,000req/日）、**Semantic Scholar**（`S2_API_KEY`。キー無しは共有枠で **HTTP 429** が返る＝実測）、
   **Web of Science Starter**（`WOS_API_KEY`・無料枠 50req/日・被引用数なし＝実測 401）。
-- **arXiv は実装しない**: 本環境からは UA を変えても **HTTP 406** で取得できない（実測）。
+- **arXiv**（Atom XML）: 2026-12 再実測で **HTTP 200 OK**（119ms）に回復したため追加。環境依存で 406 が再発しても他ソースに影響しないよう `_get` で非キャッシュ失敗扱い。
+- **OpenAIRE Graph v2 / INSPIRE-HEP / Europe PMC**: すべて認証不要・実測 200 OK（OpenAIRE の v1/v3/v4 GET は 405 のため v2 を使用）。
 - **JDreamIII / J-GLOBAL は実装しない**: JDreamIII は JST の有償サービス（要契約・API も別契約）、
   J-GLOBAL WebAPI も MyJ-GLOBAL 登録＋キー交付が必要。日本語文献は **J-STAGE / CiNii / JAXAリポジトリ**
   が無料・認証不要で代替する（実測で日本語クエリが機能することを確認）。
@@ -73,6 +74,10 @@ JAXA_REPO = "https://jaxa.repo.nii.ac.jp/api/records"
 JAXA_REPO_UI = "https://jaxa.repo.nii.ac.jp/records/{}"
 ZENODO = "https://zenodo.org/api/records"
 DATACITE = "https://api.datacite.org/dois"
+ARXIV = "https://export.arxiv.org/api/query"
+OPENAIRE = "https://api.openaire.eu/graph/v2/researchProducts"
+INSPIREHEP = "https://inspirehep.net/api/literature"
+EUROPEPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 ADS = "https://api.adsabs.harvard.edu/v1/search/query"
 ADS_UI = "https://ui.adsabs.harvard.edu/abs/{}/abstract"
 S2 = "https://api.semanticscholar.org/graph/v1/paper/search"
@@ -85,6 +90,7 @@ MAX_AUTHORS = 6         # 記録に保持する著者数
 # 名前空間（J-STAGE の Atom / PRISM）
 ATOM = "{http://www.w3.org/2005/Atom}"
 PRISM = "{http://prismstandard.org/namespaces/basic/2.0/}"
+ARXIV_NS = "{http://arxiv.org/schemas/atom}"
 
 # ソース定義: label / 出典表記 / 主言語 / 必要な環境変数（None なら認証不要）
 SOURCES = {
@@ -106,6 +112,10 @@ SOURCES = {
               "env": None},
     "zenodo": {"label": "Zenodo", "credit": "Zenodo (CERN)", "lang": "both", "env": None},
     "datacite": {"label": "DataCite", "credit": "DataCite", "lang": "both", "env": None},
+    "arxiv": {"label": "arXiv", "credit": "arXiv (Cornell University)", "lang": "en", "env": None},
+    "openaire": {"label": "OpenAIRE", "credit": "OpenAIRE Graph v2", "lang": "en", "env": None},
+    "inspirehep": {"label": "INSPIRE-HEP", "credit": "INSPIRE-HEP (CERN/DESY/Fermilab/SLAC)", "lang": "en", "env": None},
+    "europepmc": {"label": "Europe PMC", "credit": "Europe PMC (EMBL-EBI)", "lang": "en", "env": None},
 }
 # キー未設定でも使える日本語ソース
 JA_SOURCES = ("jaxa_repo", "jstage", "cinii")
@@ -685,10 +695,198 @@ def _datacite(query, limit, year_from, year_to, sort, oa_only) -> list:
     return out
 
 
+def _arxiv(query, limit, year_from, year_to, sort, oa_only) -> list:
+    """arXiv（物理・天文学・惑星科学プレプリント）。Atom XML を読む（認証不要）。"""
+    q = "all:" + query
+    params = {
+        "search_query": q,
+        "start": 0,
+        "max_results": limit,
+        "sortBy": "submittedDate" if sort == "date" else "relevance",
+        "sortOrder": "descending",
+    }
+    r, err = _get(ARXIV, params, accept="application/atom+xml")
+    if err:
+        raise RuntimeError(err)
+    root = ET.fromstring(r.content)
+    out = []
+    for e in root.findall(ATOM + "entry"):
+        title = re.sub(r"\s+", " ", _el_text(e, ATOM + "title")).strip()
+        if not title:
+            continue
+        published = _el_text(e, ATOM + "published")
+        year = as_int(published[:4], None)
+        if year_from and (year is None or year < int(year_from)):
+            continue
+        if year_to and (year is None or year > int(year_to)):
+            continue
+        pdf_url = ""
+        alt_url = _el_text(e, ATOM + "id")
+        for lk in e.findall(ATOM + "link"):
+            href = lk.get("href") or ""
+            if lk.get("title") == "pdf" or lk.get("type") == "application/pdf":
+                pdf_url = href
+            elif lk.get("rel") == "alternate" and href:
+                alt_url = href
+        doi = _el_text(e, ARXIV_NS + "doi") or None
+        authors = [n.text.strip() for n in e.findall(ATOM + "author/" + ATOM + "name") if n.text]
+        out.append(_rec(
+            title=title, authors=authors, year=year, venue="arXiv",
+            doi=doi, url=alt_url or pdf_url, citations=None, kind="preprint",
+            language="en", abstract=_el_text(e, ATOM + "summary"),
+            source="arxiv", open_access=True, oa_url=alt_url or "", pdf_url=pdf_url))
+    return out
+
+
+def _openaire(query, limit, year_from, year_to, sort, oa_only) -> list:
+    """OpenAIRE Graph v2（欧州研究グラフ: 論文・データセット・ソフトウェア、認証不要）。"""
+    params = {"search": query, "pageSize": limit, "page": 1}
+    if year_from:
+        params["fromPublicationDate"] = "{}-01-01".format(int(year_from))
+    if year_to:
+        params["toPublicationDate"] = "{}-12-31".format(int(year_to))
+    r, err = _get(OPENAIRE, params)
+    if err:
+        raise RuntimeError(err)
+    out = []
+    for it in (_json(r).get("results") or []):
+        if not isinstance(it, dict):
+            continue
+        title = it.get("mainTitle") or ""
+        if not title:
+            continue
+        doi = None
+        for pid in (it.get("pids") or []):
+            if isinstance(pid, dict) and str(pid.get("scheme") or "").lower() == "doi":
+                doi = pid.get("value")
+                if doi:
+                    break
+        inst_url = ""
+        for inst in (it.get("instances") or []):
+            if isinstance(inst, dict):
+                urls = inst.get("urls") or []
+                if urls and isinstance(urls[0], str):
+                    inst_url = urls[0]
+                    break
+        authors = [a.get("fullName") for a in (it.get("authors") or [])
+                   if isinstance(a, dict) and a.get("fullName")]
+        container = it.get("container") or {}
+        venue = container.get("name") if isinstance(container, dict) else ""
+        ar = it.get("bestAccessRight") or {}
+        is_oa = str((ar.get("label") if isinstance(ar, dict) else "") or "").upper() == "OPEN"
+        date = str(it.get("publicationDate") or "")
+        desc = _first(it.get("descriptions"))
+        out.append(_rec(
+            title=title, authors=authors, year=as_int(date[:4], None),
+            venue=venue or "", doi=doi, url=inst_url or None, citations=None,
+            kind=str(it.get("type") or ""), language="", abstract=desc,
+            source="openaire", open_access=is_oa, oa_url=inst_url if is_oa else ""))
+    return out
+
+
+def _inspirehep(query, limit, year_from, year_to, sort, oa_only) -> list:
+    """INSPIRE-HEP（高エネルギー物理・重力波・宇宙論、認証不要）。"""
+    q = query
+    if year_from or year_to:
+        q += " and date {}->{}" .format(year_from or "1900", year_to or "2100")
+    params = {"q": q, "size": limit, "page": 1}
+    if sort == "citations":
+        params["sort"] = "mostcited"
+    elif sort == "date":
+        params["sort"] = "mostrecent"
+    r, err = _get(INSPIREHEP, params)
+    if err:
+        raise RuntimeError(err)
+    out = []
+    for h in (((_json(r).get("hits") or {}).get("hits")) or []):
+        if not isinstance(h, dict):
+            continue
+        md = h.get("metadata") or {}
+        titles = md.get("titles") or []
+        title = ""
+        for t in titles:
+            if isinstance(t, dict) and t.get("title"):
+                title = t["title"]
+                break
+        if not title:
+            continue
+        dois = md.get("dois") or []
+        doi = dois[0].get("value") if (dois and isinstance(dois[0], dict)) else None
+        arxiv_eprints = md.get("arxiv_eprints") or []
+        ax_id = arxiv_eprints[0].get("value") if (arxiv_eprints and isinstance(arxiv_eprints[0], dict)) else ""
+        pdf_url = "https://arxiv.org/pdf/" + ax_id if ax_id else ""
+        hid = h.get("id")
+        url = ("https://inspirehep.net/literature/{}".format(hid)) if hid else (
+            ("https://arxiv.org/abs/" + ax_id) if ax_id else None)
+        pub_info = md.get("publication_info") or []
+        venue = ""
+        if pub_info and isinstance(pub_info[0], dict):
+            venue = pub_info[0].get("journal_title") or pub_info[0].get("pubinfo_freetext") or ""
+        abs_list = md.get("abstracts") or []
+        abstract = abs_list[0].get("value") if (abs_list and isinstance(abs_list[0], dict)) else None
+        date = str(md.get("earliest_date") or "")
+        out.append(_rec(
+            title=title,
+            authors=[a.get("full_name") for a in (md.get("authors") or [])
+                     if isinstance(a, dict) and a.get("full_name")],
+            year=as_int(date[:4], None), venue=venue, doi=doi, url=url,
+            citations=md.get("citation_count"), kind="article", language="en",
+            abstract=abstract, source="inspirehep",
+            open_access=bool(pdf_url), pdf_url=pdf_url))
+    return out
+
+
+def _europepmc(query, limit, year_from, year_to, sort, oa_only) -> list:
+    """Europe PMC（アストロバイオロジー・宇宙医学・生命科学、認証不要）。"""
+    q = query
+    if year_from or year_to:
+        q += " AND PUB_YEAR:[{} TO {}]".format(year_from or 1900, year_to or 2100)
+    if oa_only:
+        q += " AND OPEN_ACCESS:y"
+    params = {"query": q, "format": "json", "pageSize": limit, "resultType": "core"}
+    if sort == "citations":
+        params["sort"] = "CITED desc"
+    elif sort == "date":
+        params["sort"] = "P_PDATE_D desc"
+    r, err = _get(EUROPEPMC, params)
+    if err:
+        raise RuntimeError(err)
+    out = []
+    for it in (((_json(r).get("resultList") or {}).get("result")) or []):
+        if not isinstance(it, dict):
+            continue
+        title = it.get("title") or ""
+        if not title:
+            continue
+        authors = []
+        alist = ((it.get("authorList") or {}).get("author")) or []
+        for a in alist:
+            if isinstance(a, dict):
+                nm = a.get("fullName") or a.get("collectiveName")
+                if nm:
+                    authors.append(nm)
+        if not authors and it.get("authorString"):
+            authors = [x.strip() for x in str(it["authorString"]).split(",") if x.strip()]
+        ji = it.get("journalInfo") or {}
+        jobj = ji.get("journal") if isinstance(ji, dict) else {}
+        venue = (jobj.get("title") if isinstance(jobj, dict) else "") or it.get("journalTitle") or ""
+        src_code = it.get("source") or ""
+        eid = it.get("id") or ""
+        url = ("https://europepmc.org/article/{}/{}".format(src_code, eid)) if (src_code and eid) else None
+        is_oa = str(it.get("isOpenAccess") or "").upper() == "Y"
+        out.append(_rec(
+            title=title, authors=authors, year=as_int(it.get("pubYear"), None),
+            venue=venue, doi=it.get("doi"), url=url, citations=it.get("citedByCount"),
+            kind="article", language="en", abstract=it.get("abstractText"),
+            source="europepmc", open_access=is_oa, oa_url=url if is_oa else ""))
+    return out
+
+
 ADAPTERS = {
     "openalex": _openalex, "crossref": _crossref, "ads": _ads, "semanticscholar": _semanticscholar,
     "wos": _wos, "ntrs": _ntrs, "jstage": _jstage, "cinii": _cinii, "jaxa_repo": _jaxa_repo,
     "zenodo": _zenodo, "datacite": _datacite,
+    "arxiv": _arxiv, "openaire": _openaire, "inspirehep": _inspirehep, "europepmc": _europepmc,
 }
 
 
@@ -981,7 +1179,7 @@ def space_literature_search(query: Optional[str] = None, sources: str = "auto",
         sources: 検索先。"auto"（既定・日本語クエリなら JAXAリポジトリ・J-STAGE・CiNii＋OpenAlex、
             英語クエリなら OpenAlex・Crossref・NASA NTRS）/"all"/カンマ区切りで明示。
             指定できる名前: openalex, crossref, ads, semanticscholar, wos, ntrs,
-            jaxa_repo, jstage, cinii, zenodo, datacite
+            jaxa_repo, jstage, cinii, zenodo, datacite, arxiv, openaire, inspirehep, europepmc
         limit: 返す最大件数（1〜25、既定 10）。
         year_from: 出版年の下限（例 2015）。
         year_to: 出版年の上限（例 2026）。
