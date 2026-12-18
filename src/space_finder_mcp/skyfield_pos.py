@@ -82,10 +82,11 @@ def constellation_now(latitude=None, longitude=None, place=None, time_utc=None):
     """
     from .ground_view import EPH_MAX_UTC, EPH_MIN_UTC, _parse_when, ephemeris_range_error
 
+    place_clean = str(place).strip() if place is not None else ""
     # 範囲外の緯度経度は `places.resolve_place`（= as_float）が**クランプ**する契約なので
     # （tests/test_places_and_split.py が既存挙動として固定）、ツール入口で明示的に弾く。
     # 実測: latitude=999 が北極 90.0 に化けて「その座標で計算した」と誤認させていた。
-    if not place and (latitude is not None or longitude is not None):
+    if not place_clean and (latitude is not None or longitude is not None):
         _la = as_float(latitude, None)
         _lo = as_float(longitude, None)
         if (_la is None or _lo is None
@@ -100,16 +101,18 @@ def constellation_now(latitude=None, longitude=None, place=None, time_utc=None):
             )
 
     try:
-        ll = resolve_place(place, latitude, longitude)
+        # 公開引数仕様「place は緯度経度より優先」どおり、place 指定時は座標を無視して解決する。
+        ll = (resolve_place(place_clean, None, None) if place_clean
+              else resolve_place(None, latitude, longitude))
     except ResolverUnavailable as ex:
         return CallToolResult(
             content=[TextContent(type="text",
                                  text="観測地 '{}' を解決できませんでした（地名解決サービスに接続できません: {}）"
                                       "。時間をおくか latitude/longitude を指定してください。".format(
-                                          place, str(ex)[:120]))],
-            structuredContent={"error": "resolver_unavailable", "place": str(place)},
+                                          place_clean, str(ex)[:120]))],
+            structuredContent={"error": "resolver_unavailable", "place": place_clean},
         )
-    if ll is None and (latitude is not None or longitude is not None):
+    if ll is None and not place_clean and (latitude is not None or longitude is not None):
         return CallToolResult(
             content=[TextContent(type="text",
                                  text="latitude（-90〜90）と longitude（-180〜180）は数値（度）で指定してください。")],
@@ -117,12 +120,12 @@ def constellation_now(latitude=None, longitude=None, place=None, time_utc=None):
                                "longitude": str(longitude)},
         )
     if ll is None:
-        if place:
+        if place_clean:
             return CallToolResult(
                 content=[TextContent(type="text",
                                      text="観測地 '{}' を解決できませんでした。地名を変えるか "
-                                          "lat/lon を数値で指定してください。".format(place))],
-                structuredContent={"error": "place not resolved", "place": str(place)},
+                                          "lat/lon を数値で指定してください。".format(place_clean))],
+                structuredContent={"error": "place not resolved", "place": place_clean},
             )
         return CallToolResult(
             content=[TextContent(type="text",
@@ -130,6 +133,7 @@ def constellation_now(latitude=None, longitude=None, place=None, time_utc=None):
             structuredContent={"error": "location required"},
         )
     lat, lon = ll
+    place_out = place_clean or None
 
     parsed = _parse_when(time_utc)
     if parsed == "bad":
@@ -163,7 +167,7 @@ def constellation_now(latitude=None, longitude=None, place=None, time_utc=None):
     observer = wgs84.latlon(lat, lon)
     where = eph["earth"] + observer
 
-    lines = ["🌌 **天体の現在位置**（" + (place or f"{lat},{lon}") + "・" + tstr + " UTC）:"]
+    lines = ["🌌 **天体の現在位置**（" + (place_out or f"{lat},{lon}") + "・" + tstr + " UTC）:"]
     results = []
     visible_any = False
     for name in BODIES:
@@ -197,6 +201,6 @@ def constellation_now(latitude=None, longitude=None, place=None, time_utc=None):
     lines.append("出典: NASA JPL 天体暦 (de421.bsp) + Skyfield ／ 星座判定は IAU 星座境界。")
     return CallToolResult(
         content=[TextContent(type="text", text=chr(10).join(lines))],
-        structuredContent={"place": place, "lat": lat, "lon": lon, "time_utc": tstr,
+        structuredContent={"place": place_out, "lat": lat, "lon": lon, "time_utc": tstr,
                            "bodies": results, "source": "Skyfield + JPL de421"},
     )

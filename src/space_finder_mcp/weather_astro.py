@@ -28,7 +28,7 @@ import threading
 import requests
 from mcp.types import CallToolResult, ImageContent, TextContent
 
-from .cache import TTL_DAILY, TTL_FORECAST, ttl_cache, is_error_result
+from .cache import TTL_DAILY, TTL_FORECAST, ttl_cache
 from .img_common import figure_text_block, media_link_line, save_output
 from .input_utils import as_float, as_int, as_list, json_object, error_brief
 from .jma_rain import rain_images
@@ -218,6 +218,7 @@ def _night_moon(daily: dict) -> Optional[dict]:
         "phase_ja": _moon_phase_ja(daily["moon_phase"][0]),
         "illumination_pct": _moon_illumination_ja(daily["moon_phase"][0]),
         "moonrise": rises[0] if rises else None,
+        "moonrises": [r for r in rises if r],
         "moonset": moonset,
         "moonset_next_day": moonset_next_day,
         "sunrise": sunrises[0] if sunrises else None,
@@ -225,59 +226,144 @@ def _night_moon(daily: dict) -> Optional[dict]:
     }
 
 
+def _at(seq, i: int):
+    """リストから安全に要素を取る（非リストや範囲外は None）。"""
+    if isinstance(seq, list) and 0 <= i < len(seq):
+        return seq[i]
+    return None
+
+
+def _num_at(seq, i: int) -> Optional[float]:
+    """リストから安全に数値を取り出す（欠測・範囲外・非数値は None）。"""
+    v = _at(seq, i)
+    return None if v is None else as_float(v, None)
+
+
+def _local_now_from_payload(d: dict) -> datetime.datetime:
+    """Open-Meteo の timezone / utc_offset_seconds から観測地の現地現在時刻（naive）を返す。"""
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    tz_name = d.get("timezone")
+    if tz_name:
+        try:
+            from zoneinfo import ZoneInfo
+            return now_utc.astimezone(ZoneInfo(str(tz_name))).replace(tzinfo=None)
+        except Exception:
+            pass
+    off_sec = as_float(d.get("utc_offset_seconds"), None)
+    if off_sec is not None:
+        return (now_utc + datetime.timedelta(seconds=off_sec)).replace(tzinfo=None)
+    return now_utc.replace(tzinfo=None)
+
+
 def _night_obs_windows(h: dict, daily: dict, max_cloud: float = 40.0,
                        max_wind: float = 15.0, min_vis: float = 10000.0,
                        sun_alts: Optional[list] = None,
-                       sun_alt_max: float = -15.0) -> list[dict]:
+                       sun_alt_max: float = -15.0,
+                       now_local: Optional[datetime.datetime] = None) -> list[dict]:
     """暗く（薄明を除く）観測条件を満たす時間帯を抽出する。
 
-    条件:
-      - 太陽高度 <= sun_alt_max（推定できない場合は is_day == 0）
-      - 雲量 <= max_cloud (%)
-      - 風速 <= max_wind (km/h)
-      - 視程 >= min_vis (m)
-      - 降水確率 <= 30 (%)
+    Open-Meteo の毎時データ `HH:00` は 1 時間枠 `[HH:00, (HH+1):00]` を表す。
+    - 太陽高度 <= sun_alt_max（推定できない場合は is_day == 0）
+    - 雲量 <= max_cloud (%)、風速 <= max_wind (km/h)、視程 >= min_vis (m)、降水確率 <= 30 (%)
+    - 判定に必要な項目が欠測（None / 短い配列 / キー欠落）の時刻は好条件とみなさない
+    - 時刻に 1 時間超の欠落がある場合は別々の窓に分離する
+    - now_local 指定時は終了済みスロット（終了時刻 <= now_local）を除外し、
+      進行中の窓は開始時刻を現在時刻に揃えて残り 2 時間以上あるものを採用する
     """
     t = h.get("time") or []
-    # 予報 API が cloud_cover / visibility を返さないことがある（実測: 2026-11-10）。
-    # 直接添字すると KeyError がツールへ漏れるので欠測は None として扱う。
-    cloud = h.get("cloud_cover") or [None] * len(t)
-    vis = h.get("visibility") or [None] * len(t)
-    wind = h.get("wind_speed_10m"); pop = h.get("precipitation_probability")
+    cloud = h.get("cloud_cover")
+    vis = h.get("visibility")
+    wind = h.get("wind_speed_10m")
+    pop = h.get("precipitation_probability")
 
     windows = []
     cur = None
+    prev_dt = None
+
+    def _flush(win):
+        if win is None or not win["hours"]:
+            return
+        s_dt = win["_start_dt"]
+        e_dt = win["_last_dt"] + datetime.timedelta(hours=1)
+        ongoing = False
+        eff_start = s_dt
+        if now_local is not None:
+            if e_dt <= now_local:
+                return
+            if s_dt < now_local < e_dt:
+                eff_start = now_local.replace(second=0, microsecond=0)
+                if eff_start >= e_dt:
+                    return
+                ongoing = True
+        dur_h = (e_dt - eff_start).total_seconds() / 3600.0
+        if dur_h < 2.0 - 1e-6:
+            return
+        hours_num = int(round(dur_h)) if abs(dur_h - round(dur_h)) < 1e-6 else round(dur_h, 1)
+        windows.append({
+            "start": eff_start.strftime("%Y-%m-%dT%H:%M"),
+            "end": e_dt.strftime("%Y-%m-%dT%H:%M"),
+            "hours": win["hours"],
+            "duration_hours": hours_num,
+            "ongoing": ongoing,
+            "min_cloud": win["min_cloud"],
+            "max_cloud": win["max_cloud"],
+            "min_sun_alt": win["min_sun_alt"],
+            "max_sun_alt": win["max_sun_alt"],
+        })
+
     for i in range(len(t)):
-        sa = sun_alts[i] if (sun_alts is not None and i < len(sun_alts)) else None
+        slot_dt = _parse_local(t[i])
+        sa = _at(sun_alts, i)
         dark = _is_dark(i, sun_alts, h, sun_alt_max)
-        c = cloud[i]
-        w = wind[i] if wind is not None else 0.0
-        v = vis[i] if vis is not None else None
-        popv = pop[i] if pop is not None else 0.0
-        good = (dark and c is not None and v is not None
-                and c <= max_cloud and w <= max_wind and v >= min_vis and popv <= 30)
+        c = _num_at(cloud, i)
+        w = _num_at(wind, i)
+        v = _num_at(vis, i)
+        popv = _num_at(pop, i)
+        not_past = True
+        if now_local is not None and slot_dt is not None:
+            not_past = (slot_dt + datetime.timedelta(hours=1)) > now_local
+        good = (slot_dt is not None and not_past and dark
+                and c is not None and v is not None and w is not None and popv is not None
+                and c <= max_cloud and w <= max_wind and v >= min_vis and popv <= 30.0)
+        if good and cur is not None and prev_dt is not None:
+            if slot_dt != prev_dt + datetime.timedelta(hours=1):
+                _flush(cur)
+                cur = None
         if good and cur is None:
-            cur = {"start": t[i], "hours": [], "min_cloud": c, "max_cloud": c,
-                   "min_sun_alt": sa, "max_sun_alt": sa}
+            cur = {"_start_dt": slot_dt, "_last_dt": slot_dt, "hours": [],
+                   "min_cloud": c, "max_cloud": c, "min_sun_alt": sa, "max_sun_alt": sa}
         if good and cur is not None:
             cur["hours"].append(i)
+            cur["_last_dt"] = slot_dt
             cur["min_cloud"] = min(cur["min_cloud"], c)
             cur["max_cloud"] = max(cur["max_cloud"], c)
             if sa is not None:
                 cur["min_sun_alt"] = sa if cur["min_sun_alt"] is None else min(cur["min_sun_alt"], sa)
                 cur["max_sun_alt"] = sa if cur["max_sun_alt"] is None else max(cur["max_sun_alt"], sa)
-            cur["end"] = t[i]
+            prev_dt = slot_dt
         elif not good and cur is not None:
-            if len(cur["hours"]) >= 2:  # 最低2時間連続
-                windows.append(cur)
+            _flush(cur)
             cur = None
-    if cur is not None and len(cur["hours"]) >= 2:
-        windows.append(cur)
+            prev_dt = None
+    _flush(cur)
     return windows
 
 
+@ttl_cache(TTL_FORECAST, maxsize=64, skip_if=lambda d: not isinstance(d, dict) or not d.get("hourly"))
+def _fetch_forecast(lat: float, lon: float, days: int) -> dict:
+    """Open-Meteo の予報 JSON を取得する（TTL キャッシュ対象は生データのみ）。"""
+    params = {
+        "latitude": lat, "longitude": lon,
+        "hourly": "cloud_cover,visibility,is_day,precipitation_probability,weather_code,wind_speed_10m",
+        "daily": "sunrise,sunset,moonrise,moonset,moon_phase",
+        "timezone": "auto",
+        "forecast_days": days,
+    }
+    r = requests.get(API, params=params, headers=UA, timeout=(30, 30))
+    r.raise_for_status()
+    return json_object(r)
 
-@ttl_cache(TTL_FORECAST, maxsize=64, skip_if=is_error_result)
+
 def astronomy_weather(latitude: Optional[float] = None, longitude: Optional[float] = None,
                       place: Optional[str] = None, days: int = 3,
                       max_cloud: float = 40.0, sun_alt_max: float = -15.0,
@@ -311,76 +397,69 @@ def astronomy_weather(latitude: Optional[float] = None, longitude: Optional[floa
     days = as_int(days, 3, 1, 7)
     max_cloud = as_float(max_cloud, 40.0, 0.0, 100.0)
     sun_alt_max = as_float(sun_alt_max, -15.0, -30.0, -1.0)
-    # 数値でない緯度経度は API へ投げる前に弾く。旧実装は `lat, lon = latitude, longitude`
-    # の素通しで、"abc" がそのままパラメータになり、`latitude=999` も素通りして
-    # structuredContent の lat が str になっていた（実測）。
-    lat = as_float(latitude, None, -90.0, 90.0)
-    lon = as_float(longitude, None, -180.0, 180.0)
-    if lat is None or lon is None:
-        if not place:
-            return CallToolResult(
-                content=[TextContent(type="text", text="緯度経度 または 地名(place) のいずれかを指定してください。例: place='東京' または latitude=35.68, longitude=139.69")],
-                structuredContent={"error": "location required"},
-            )
+    place_clean = str(place).strip() if place is not None else ""
+    if place_clean:
+        # 公開仕様どおり place（地名）を緯度経度より優先して解決する。
         try:
-            g = _geocode(place)
+            g = _geocode(place_clean)
         except ResolverUnavailable as ex:
             return CallToolResult(
                 content=[TextContent(type="text",
                                      text="地名 '{}' を解決できませんでした（地名解決サービスに接続できません: {}）"
-                                          "。時間をおくか、緯度経度を直接指定してください。".format(place, str(ex)[:120]))],
-                structuredContent={"error": "resolver_unavailable", "place": place},
+                                          "。時間をおくか、緯度経度を直接指定してください。".format(place_clean, str(ex)[:120]))],
+                structuredContent={"error": "resolver_unavailable", "place": place_clean},
             )
         if not g:
             return CallToolResult(
-                content=[TextContent(type="text", text=f"地名 '{place}' を解決できませんでした。緯度経度を直接指定してください。")],
-                structuredContent={"error": "geocode failed", "place": place},
+                content=[TextContent(type="text", text=f"地名 '{place_clean}' を解決できませんでした。緯度経度を直接指定してください。")],
+                structuredContent={"error": "geocode failed", "place": place_clean},
             )
         lat, lon = g["latitude"], g["longitude"]
-        place = g.get("name") or place
+        name = g.get("name") or place_clean
+    else:
+        lat = as_float(latitude, None, -90.0, 90.0)
+        lon = as_float(longitude, None, -180.0, 180.0)
+        if lat is None or lon is None:
+            return CallToolResult(
+                content=[TextContent(type="text", text="緯度経度 または 地名(place) のいずれかを指定してください。例: place='東京' または latitude=35.68, longitude=139.69")],
+                structuredContent={"error": "location required"},
+            )
+        name = f"({lat},{lon})"
 
-    params = {
-        "latitude": lat, "longitude": lon,
-        "hourly": "cloud_cover,visibility,is_day,precipitation_probability,weather_code,wind_speed_10m",
-        "daily": "sunrise,sunset,moonrise,moonset,moon_phase",
-        "timezone": "auto",
-        "forecast_days": days,
-    }
     try:
-        r = requests.get(API, params=params, headers=UA, timeout=(30, 30))
-        r.raise_for_status()
-        d = json_object(r)
+        d = _fetch_forecast(lat, lon, days)
     except requests.RequestException as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Open-Meteo への接続に失敗しました: {error_brief(e)}")],
             structuredContent={"error": str(e), "source": "api.open-meteo.com"},
         )
 
-    h = d.get("hourly", {})
-    daily = d.get("daily", {})
-    if not h:
+    h = d.get("hourly") or {}
+    daily = d.get("daily") or {}
+    times = h.get("time") or []
+    if not times:
         return CallToolResult(
             content=[TextContent(type="text", text="Open-Meteo から予報データを取得できませんでした。")],
             structuredContent={"error": "no hourly data"},
         )
 
-    times = h["time"]
+    now_local = _local_now_from_payload(d)
     sun_alts = sun_altitudes(times, lat, lon, d.get("utc_offset_seconds"))
     sun_alt_source = "sun_altitude" if any(a is not None for a in sun_alts) else "is_day"
     windows = _night_obs_windows(h, daily, max_cloud=max_cloud,
-                                 sun_alts=sun_alts, sun_alt_max=sun_alt_max)
-    name = place or f"({lat},{lon})"
+                                 sun_alts=sun_alts, sun_alt_max=sun_alt_max,
+                                 now_local=now_local)
 
     # 判断シートのタイムライン用に「暗い時間帯の**全**時刻」を渡す。
     # `hourly` は観測好機（雲量≤max_cloud）の時間しか入らないため、シート側では
     # 雲量が上限を超える時間が構造上存在せず、「曇り（>50%）」の赤い棒と
     # 「× 不向き（>60%）」の判定が永久に到達不能だった（実測）。
-    _cloud_all = h.get("cloud_cover") or []
-    _vis_all = h.get("visibility") or []
+    _cloud_all = h.get("cloud_cover")
+    _vis_all = h.get("visibility")
     night_hours = [{"time": times[i],
-                    "cloud_cover": _cloud_all[i] if i < len(_cloud_all) else None,
-                    "visibility_m": _vis_all[i] if i < len(_vis_all) else None,
-                    "sun_alt_deg": sun_alts[i] if i < len(sun_alts) else None}
+                    "cloud_cover": _at(_cloud_all, i),
+                    "visibility_m": _at(_vis_all, i),
+                    "sun_alt_deg": _at(sun_alts, i)}
                    for i in range(len(times))
                    if _is_dark(i, sun_alts, h, sun_alt_max)]
 
@@ -421,15 +500,20 @@ def astronomy_weather(latitude: Optional[float] = None, longitude: Optional[floa
 
     if not windows:
         lines = [f"🔭 **{name}** 今後{days}日間: 条件を満たす観測時間帯は見つかりませんでした（太陽高度≤{sun_alt_max:g}°・雲量≤{max_cloud:g}%・風速≤15km/h）。"]
-        # 最も雲が少ない「暗い」時間帯を1つ提示
-        # cloud_cover / visibility は API が返さないことがある（欠測）。直接添字すると
-        # KeyError が漏れ、None が混じると min() が TypeError になる（実測）。
-        _cloud = h.get("cloud_cover") or []
-        night_clouds = [(times[i], _cloud[i]) for i in range(min(len(times), len(_cloud)))
-                        if _cloud[i] is not None and _is_dark(i, sun_alts, h, sun_alt_max)]
+        # 最も雲が少ない「暗い」時間帯を1つ提示（終了済みの過去時刻は推奨しない）
+        _cloud = h.get("cloud_cover")
+        night_clouds = []
+        for i in range(len(times)):
+            cv = _num_at(_cloud, i)
+            if cv is None or not _is_dark(i, sun_alts, h, sun_alt_max):
+                continue
+            slot_dt = _parse_local(times[i])
+            if slot_dt is None or (slot_dt + datetime.timedelta(hours=1)) <= now_local:
+                continue
+            night_clouds.append((times[i], cv))
         if night_clouds:
             best = min(night_clouds, key=lambda x: x[1])
-            lines.append(f"最もマシな時間帯: {_fmt_day_hm(best[0])} 頃 雲量 {best[1]}%")
+            lines.append(f"最もマシな時間帯: {_fmt_day_hm(best[0])} 頃 雲量 {best[1]:g}%")
         if moon:
             lines.append(_moon_line(moon))
         lines.append("🤖 【AIからのインテリジェントアドバイス】今夜は観測に厳しい条件です。雲の少ない日を改めて確認するか、プラネタリウムや月面観察など曇天でも楽しめる対象を検討してください。")
@@ -438,7 +522,7 @@ def astronomy_weather(latitude: Optional[float] = None, longitude: Optional[floa
             structuredContent={"place": name, "lat": lat, "lon": lon, "days": days,
                                "max_cloud": max_cloud, "sun_alt_max": sun_alt_max,
                                "sun_alt_source": sun_alt_source,
-                               "moon": moon, "windows": [], "hourly": [],
+                               "moon": moon, "windows_count": 0, "windows": [], "hourly": [],
                                "night_hours": night_hours,
                                "note": "no suitable window", **image_sc},
         )
@@ -449,24 +533,28 @@ def astronomy_weather(latitude: Optional[float] = None, longitude: Optional[floa
     for i, w in enumerate(windows[:6], 1):
         start = w["start"][5:16].replace("T", " ")
         end = w["end"][5:16].replace("T", " ")
-        hours_n = len(w["hours"])
-        lines.append(f"{i}. 🕐 {start} 〜 {end}（約{hours_n}時間）")
-        lines.append(f"   雲量 {w['min_cloud']}〜{w['max_cloud']}%" + _sun_alt_range_ja(w))
+        hours_n = w["duration_hours"]
+        ongoing_tag = "・現在進行中" if w.get("ongoing") else ""
+        lines.append(f"{i}. 🕐 {start} 〜 {end}（約{hours_n:g}時間{ongoing_tag}）")
+        lines.append(f"   雲量 {w['min_cloud']:g}〜{w['max_cloud']:g}%" + _sun_alt_range_ja(w))
     lines.append("🤖 【AIからのインテリジェントアドバイス】上記の時間帯は薄明を除いた暗い時間帯で雲が少なく観測に適しています。雲量が低いほど深宇宙天体(星雲・銀河)の観測に最適です。月明かりや光源の少ない観測地を選ぶとより鮮明に見えます。")
     lines.append("出典: open-meteo.com (CC BY 4.0)")
 
-    # structuredContent: 各時間帯の詳細をJSONで
+    # structuredContent: 各時間帯の詳細をJSONで（短い配列・欠測でも IndexError を出さない）
     details = []
+    _wind_all = h.get("wind_speed_10m")
+    _pop_all = h.get("precipitation_probability")
+    _code_all = h.get("weather_code")
     for w in windows[:10]:
         for i in w["hours"]:
             details.append({
                 "time": times[i],
-                "cloud_cover": h["cloud_cover"][i],
-                "visibility_m": h["visibility"][i],
-                "wind_speed_kmh": h.get("wind_speed_10m", [None]*len(times))[i],
-                "precip_prob": h.get("precipitation_probability", [None]*len(times))[i],
-                "weather_code": h.get("weather_code", [None]*len(times))[i],
-                "sun_alt_deg": sun_alts[i] if i < len(sun_alts) else None,
+                "cloud_cover": _at(_cloud_all, i),
+                "visibility_m": _at(_vis_all, i),
+                "wind_speed_kmh": _at(_wind_all, i),
+                "precip_prob": _at(_pop_all, i),
+                "weather_code": _at(_code_all, i),
+                "sun_alt_deg": _at(sun_alts, i),
             })
     return CallToolResult(
         content=[TextContent(type="text", text="\n".join(lines))] + image_blocks,
@@ -474,12 +562,15 @@ def astronomy_weather(latitude: Optional[float] = None, longitude: Optional[floa
                            "max_cloud": max_cloud, "sun_alt_max": sun_alt_max,
                            "sun_alt_source": sun_alt_source,
                            "moon": moon, "windows_count": len(windows),
-                           "windows": [{"start": w["start"], "end": w["end"], "hours": len(w["hours"]),
+                           "windows": [{"start": w["start"], "end": w["end"], "hours": w["duration_hours"],
                                         "min_cloud": w["min_cloud"], "max_cloud": w["max_cloud"],
                                         "min_sun_alt": w["min_sun_alt"], "max_sun_alt": w["max_sun_alt"]}
                                        for w in windows[:10]],
                            "hourly": details, "night_hours": night_hours, **image_sc},
     )
+
+
+astronomy_weather.cache_clear = _fetch_forecast.cache_clear
 
 
 # 観測地の正確な緯度経度（ジオコーディングが誤る/不正確な著名天体観測地）

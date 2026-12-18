@@ -293,8 +293,8 @@ class ServerBoundaryTests(unittest.TestCase):
         saved = store.STORE_PATH
         store.STORE_PATH = os.path.join(tmp.name, "calendar_store.json")
         try:
-            store.upsert([], "computed:2026-11", window="v1", complete=True, ttl=store.TTL_NEVER)
-            self.assertTrue(store.source_is_fresh("computed:2026-11", store.TTL_NEVER, window="v1"))
+            store.upsert([], "computed:2026-11", window=space_calendar.COMPUTED_WINDOW, complete=True, ttl=store.TTL_NEVER)
+            self.assertTrue(store.source_is_fresh("computed:2026-11", store.TTL_NEVER, window=space_calendar.COMPUTED_WINDOW))
             with mock.patch.object(ephemeris, "load", side_effect=AssertionError("天体暦をロードした")):
                 space_calendar._computed_month(2026, 11, 9.0)      # 例外が出ないこと
             with mock.patch.object(ephemeris, "load",

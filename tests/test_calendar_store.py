@@ -264,7 +264,7 @@ class CalendarToolTests(unittest.TestCase):
                           complete=True, ttl=S.TTL_PUBLIC)
         self.store.upsert([{"key": "computed:phase:x", "kind": "sky", "title": "満月", "solid": True,
                             "start_utc": "2026-10-26T04:11:00Z"}], "computed:2026-10",
-                          window="v1", complete=True, ttl=S.TTL_NEVER)
+                          window=self.cal.COMPUTED_WINDOW, complete=True, ttl=S.TTL_NEVER)
         self.store.kv_put("corroboration_map_v1", {})
 
         def no_http(*a, **k):

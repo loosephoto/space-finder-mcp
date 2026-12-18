@@ -105,7 +105,7 @@ def inpe_search(collection: str = "CB4-WFI-L4-SR-1", bbox: Optional[str] = None,
             structuredContent={"error": "bad max_cloud_cover", "max_cloud_cover": max_cloud_cover},
         )
     if cloud is not None:
-        body["filter"] = {"op": "<", "args": [{"property": "eo:cloud_cover"}, cloud]}
+        body["filter"] = {"op": "<=", "args": [{"property": "eo:cloud_cover"}, cloud]}
     try:
         r = requests.post(f"{STAC}/search", headers=UA, json=body, timeout=(35, 35))
         r.raise_for_status()

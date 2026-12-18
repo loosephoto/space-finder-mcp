@@ -158,7 +158,7 @@ def stac_search(collection: str = "sentinel-2-l2a", bbox: Optional[str] = None,
         )
     if cloud is not None:
         # Earth Search は STAC の query パラメータでフィールドフィルタ（cql filter は非対応）
-        body["query"] = {"eo:cloud_cover": {"lt": cloud}}
+        body["query"] = {"eo:cloud_cover": {"lte": cloud}}
 
     try:
         r = requests.post(f"{STAC}/search", headers=UA, json=body, timeout=(35, 35))

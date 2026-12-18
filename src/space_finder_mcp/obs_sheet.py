@@ -91,6 +91,53 @@ def _first_night_date(hours):
     return None
 
 
+def _moonrise_for_night(moon, night_date):
+    """night_date の夜（18:00〜翌06:00）に属する月の出 ISO 文字列を返す。"""
+    if not isinstance(moon, dict):
+        return None
+    cands = list(moon.get("moonrises") or [])
+    if not cands and moon.get("moonrise"):
+        cands = [moon["moonrise"]]
+    if night_date is None:
+        for mr in cands:
+            s = str(mr or "").strip()
+            if len(s) >= 16:
+                return s
+        return None
+    win_start = dt.datetime.combine(night_date, dt.time(18, 0))
+    win_end = win_start + dt.timedelta(hours=12)
+    for mr in cands:
+        s = str(mr or "").strip()
+        if len(s) < 16:
+            continue
+        try:
+            m_dt = dt.datetime.fromisoformat(s[:16])
+        except ValueError:
+            continue
+        if win_start <= m_dt <= win_end:
+            return s
+    return None
+
+
+_SAT_BAND_HINTS = {
+    "b13": ("赤外", "明るい=雲頂が高い"),
+    "b08": ("水蒸気", "明るい=上中層の水蒸気が多い"),
+    "b03": ("可視", "明るい=太陽光を反射する雲（夜間は暗い）"),
+}
+
+
+def _sat_band_caption(band_spec):
+    """衛星パネルの見出し名・コード・読み方説明を帯域定義から生成する。"""
+    spec = band_spec if isinstance(band_spec, dict) else {}
+    code = str(spec.get("code") or "b13").strip().lower() or "b13"
+    if code in _SAT_BAND_HINTS:
+        label, hint = _SAT_BAND_HINTS[code]
+    else:
+        label = str(spec.get("name") or code.upper())
+        hint = str(spec.get("note") or "")
+    return label, code.upper(), hint
+
+
 def _night_row(d, box, hours, label, moon, start, end, night_date=None, k_offset=0):
     """1夜ぶん（18:00→翌06:00）の雲量バー。start/end は 18 時起点の通し時。
 
@@ -129,18 +176,20 @@ def _night_row(d, box, hours, label, moon, start, end, night_date=None, k_offset
         if (k - start) % 3 == 0:
             d.text((bx - 4, py1 + 4), "{:02d}".format(k % 24), font=load_font(13), fill=DIM)
         d.text((bx + 1, py1 - bh - 18), str(c), font=load_font(12, True), fill=col)
-    mr = moon.get("moonrise") or ""
+    mr = _moonrise_for_night(moon, night_date) or ""
     if mr:
-        mk = int(mr[11:13]) + (24 if int(mr[11:13]) < 18 else 0) + k_offset
+        hh = int(mr[11:13])
+        mm = int(mr[14:16])
+        mk = (hh if hh >= 18 else hh + 24) + k_offset
         if start <= mk <= end:
-            mx = px0 + step * (mk - start) + step * int(mr[14:16]) / 60.0
+            mx = px0 + step * (mk - start) + step * mm / 60.0
             d.line([mx, py0 - 4, mx, py1], fill=BLUE, width=2)
             d.text((mx + 4, py0 - 22), "月の出 {}".format(mr[11:16]), font=load_font(13), fill=BLUE)
     return len(sel)
 
 
 def build_sheet(*, place, lat, lon, hours, windows, moon, sat=None, rain_panels=None,
-                sat_obs=None, source_note=""):
+                sat_obs=None, source_note="", sat_band=None):
     """判断シートを描く。戻り値: (PIL画像, 検証 dict)。
 
     sat: ひまわりのフルディスク PIL 画像（None なら衛星カードを出さない）
@@ -218,10 +267,13 @@ def build_sheet(*, place, lat, lon, hours, windows, moon, sat=None, rain_panels=
     y = 484
     half = (W - 28 - 28 - 28) // 2
     if sat is not None:
-        _card(d, [28, y, 28 + half, y + 516], "🛰 ひまわり9号 赤外（B13）", tag="実況")
+        b_label, b_code, b_hint = _sat_band_caption(sat_band)
+        _card(d, [28, y, 28 + half, y + 516], "🛰 ひまわり9号 {}（{}）".format(b_label, b_code), tag="実況")
         # カード標題（y+12・21px 太字）の下に置く（y+32 だと 281px² 重なっていた）
-        d.text((46, y + 46), "観測 {} UTC ／ 明るい=雲頂が高い".format(
-            (sat_obs or "").replace("T", " ").replace("Z", "")), font=load_font(14), fill=DIM)
+        sub = "観測 {} UTC".format((sat_obs or "").replace("T", " ").replace("Z", ""))
+        if b_hint:
+            sub += " ／ " + b_hint
+        d.text((46, y + 46), sub, font=load_font(14), fill=DIM)
         jb = _japan_box(sat.width)
         cw, ch = jb[2] - jb[0], jb[3] - jb[1]
         big = min(420, half - 90)
@@ -320,9 +372,11 @@ def observing_sheet(place=None, lat=None, lon=None, band="infrared"):
                               hours=sc.get("night_hours") or sc.get("hourly") or [],
                               windows=sc.get("windows") or [], moon=sc.get("moon") or {},
                               sat=sat_img, rain_panels=panels, sat_obs=sat_obs,
-                              source_note="気象庁 ひまわり9号（MSC）" if sat_img else "")
+                              source_note="気象庁 ひまわり9号（MSC）" if sat_img else "",
+                              sat_band=band_spec)
     jpeg = encode_jpeg(img)
     out_path = save_output(jpeg, "observing_sheet", "jpg")
+    b_label, b_code, _ = _sat_band_caption(band_spec)
     notes = [
         "判定は「その夜の予報雲量の最大値」で決めている（≤20% 可 / ≤60% 条件付き / それ以上は不向き）。"
         "判定は予報雲量のみで決める（雨雲の有無では上下させない）。雨雲は実況の参考情報",
@@ -335,7 +389,8 @@ def observing_sheet(place=None, lat=None, lon=None, band="infrared"):
         kind="observing_sheet",
         title="観測判断シート（{}）".format(site),
         view=view_spec("composite_panel", "mixed",
-                       "判定＋雲量の予報タイムライン＋ひまわり赤外（日本域）＋気象庁ナウキャストを1枚に合成",
+                       "判定＋雲量の予報タイムライン＋ひまわり{}（{}・日本域）＋気象庁ナウキャストを1枚に合成".format(
+                           b_label, b_code),
                        why="観測可否の判断は「予報の雲量」と「実況の雲・雨」を別々の図で見比べる必要があり、"
                            "1枚に並べて初めて判断できるため"),
         primary={"name": "観測地点", "role": "site", "lat": la, "lon": lo},

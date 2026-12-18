@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import copy
 import json
 import os
@@ -55,9 +56,90 @@ KINDS = {
 KIND_ORDER = ("user", "launch", "sky", "neo", "fireball", "public", "holiday")
 
 _LOCK = threading.RLock()
+_LOCK_LOCAL = threading.local()
 _REPEATS = ("none", "daily", "weekly", "monthly", "yearly")
 # 年末に置かれる「日付未定」のプレースホルダ（LL2 と NASA の双方で実測）。
 _YEAR_END = re.compile(r"-12-(30|31)$|-01-01$")
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+@contextmanager
+def _store_lock(timeout: float = 10.0):
+    """スレッド内 RLock と OS ファイルロック（Windows: msvcrt / POSIX: fcntl）で
+    同一プロセス内・複数プロセス間の読取〜変更〜置換を直列化する。
+    """
+    with _LOCK:
+        path = os.path.abspath(STORE_PATH)
+        depths = getattr(_LOCK_LOCAL, "depths", None)
+        if depths is None:
+            depths = {}
+            _LOCK_LOCAL.depths = depths
+        depth = depths.get(path, 0)
+        if depth > 0:
+            depths[path] = depth + 1
+            try:
+                yield
+            finally:
+                depths[path] -= 1
+                if depths[path] <= 0:
+                    depths.pop(path, None)
+            return
+
+        lock_path = path + ".lock"
+        parent = os.path.dirname(lock_path) or STORE_DIR
+        os.makedirs(parent, exist_ok=True)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
+        locked = False
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"0")
+                deadline = time.monotonic() + float(timeout)
+                while True:
+                    try:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("カレンダーストアのロック取得がタイムアウトしました")
+                        time.sleep(0.01)
+            else:
+                import fcntl
+                deadline = time.monotonic() + float(timeout)
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("カレンダーストアのロック取得がタイムアウトしました")
+                        time.sleep(0.01)
+            depths[path] = 1
+            yield
+        finally:
+            if path in depths:
+                depths[path] -= 1
+                if depths[path] <= 0:
+                    depths.pop(path, None)
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def _now() -> float:
@@ -68,19 +150,32 @@ def _blank() -> dict:
     return {"version": STORE_VERSION, "sources": {}, "events": {}, "kv": {}}
 
 
-def load() -> dict:
-    """ストアを読む（無い・壊れている場合は空で開始。例外を外へ出さない）。"""
+def _load_strict() -> tuple:
+    """書き込み用の厳密読込。未作成のみ新規空ストアを許可し、読取失敗・破損・未対応版は拒否する。"""
     try:
         with open(STORE_PATH, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)
-    except (OSError, ValueError, RecursionError):
-        return _blank()
-    if not isinstance(data, dict) or data.get("version") != STORE_VERSION:
-        return _blank()
+    except FileNotFoundError:
+        return _blank(), None
+    except OSError as e:
+        return None, "カレンダーストアを読み取れませんでした（既存データ保護のため保存を中止しました）: {}".format(e)
+    except (ValueError, RecursionError) as e:
+        return None, "カレンダーストアが破損しています（JSON 構文エラー・既存データ保護のため保存を中止しました）: {}".format(e)
+    if not isinstance(data, dict):
+        return None, "カレンダーストアの形式が不正です（既存データ保護のため保存を中止しました）"
+    ver = data.get("version")
+    if ver != STORE_VERSION:
+        return None, "未対応のカレンダーストア形式（version={!r}・既存データ保護のため保存を中止しました）".format(ver)
     data.setdefault("sources", {})
     data.setdefault("events", {})
     data.setdefault("kv", {})
-    return data
+    return data, None
+
+
+def load() -> dict:
+    """ストアを読む（無い・壊れている場合は空で開始。例外を外へ出さない）。"""
+    data, err = _load_strict()
+    return _blank() if err or data is None else data
 
 
 def save(data: dict) -> bool:
@@ -109,6 +204,57 @@ def is_year_end_placeholder(start_iso: Optional[str]) -> bool:
     return bool(start_iso and _YEAR_END.search(str(start_iso)[:10]))
 
 
+def _upsert_checked(records: Iterable[dict], source: str, *, window: Optional[str] = None,
+                    complete: bool = True, failed: Iterable[str] = (), ttl: Optional[float] = None,
+                    clear_computed_range: Optional[tuple] = None) -> tuple:
+    """排他ロック＋厳密読込＋原子的保存を行い、(保存件数, エラー文またはNone) を返す。"""
+    rows = [r for r in records if isinstance(r, dict) and r.get("key") and r.get("title")]
+    try:
+        with _store_lock():
+            data, err = _load_strict()
+            if err or data is None:
+                return 0, err or "カレンダーストアを読み取れませんでした"
+            if clear_computed_range is not None:
+                wt0_iso, wt1_iso, ym = clear_computed_range
+                new_keys = {str(r["key"]) for r in rows}
+                for key, old_rec in list(data["events"].items()):
+                    if not str(key).startswith("computed:") or key in new_keys:
+                        continue
+                    if not isinstance(old_rec, dict):
+                        data["events"].pop(key, None)
+                        continue
+                    su = str(old_rec.get("start_utc") or "")
+                    sl = str(old_rec.get("start_local") or "")
+                    if (su and wt0_iso <= su <= wt1_iso) or (sl and ym and sl.startswith(ym)):
+                        data["events"].pop(key, None)
+            now = _now()
+            for r in rows:
+                key = str(r["key"])
+                old = data["events"].get(key)
+                rec = dict(r)
+                rec.setdefault("kind", "sky")
+                rec["last_seen"] = now
+                if old:
+                    rec["first_seen"] = old.get("first_seen", now)
+                    rec["revision"] = int(old.get("revision", 1)) + 1
+                    # 削除済み（tombstone）は API 側の再取得で復活させない
+                    if old.get("deleted"):
+                        rec["deleted"] = True
+                else:
+                    rec["first_seen"] = now
+                    rec["revision"] = 1
+                data["events"][key] = rec
+            data["sources"][source] = {
+                "fetched_at": now, "window": window, "complete": bool(complete),
+                "failed": sorted({str(f) for f in failed}), "count": len(rows), "ttl": ttl,
+            }
+            if not save(data):
+                return 0, "カレンダーストアへの保存に失敗しました（ファイルに書き込めませんでした）"
+            return len(rows), None
+    except OSError as e:
+        return 0, "カレンダーストアのロックまたは書き込みに失敗しました: {}".format(e)
+
+
 def upsert(records: Iterable[dict], source: str, *, window: Optional[str] = None,
            complete: bool = True, failed: Iterable[str] = (), ttl: Optional[float] = None) -> int:
     """正規化レコードを取り込み、ソースの来歴（取得時刻・窓・失敗）を記録する。
@@ -117,33 +263,10 @@ def upsert(records: Iterable[dict], source: str, *, window: Optional[str] = None
     - ``complete=False`` でもレコードは入れるが、``sources[source]["complete"]`` を False にして
       「窓を覆った」とは見なさない（呼び出し側が再取得を判断できるようにする）。
     - **エラーそのものは蓄積しない**（呼び出し側がエラー結果を records に入れない）。
+    - 既存ファイルの読取失敗・破損・保存失敗時は元ファイルを上書きせず 0 を返す。
     """
-    rows = [r for r in records if isinstance(r, dict) and r.get("key") and r.get("title")]
-    with _LOCK:
-        data = load()
-        now = _now()
-        for r in rows:
-            key = str(r["key"])
-            old = data["events"].get(key)
-            rec = dict(r)
-            rec.setdefault("kind", "sky")
-            rec["last_seen"] = now
-            if old:
-                rec["first_seen"] = old.get("first_seen", now)
-                rec["revision"] = int(old.get("revision", 1)) + 1
-                # 削除済み（tombstone）は API 側の再取得で復活させない
-                if old.get("deleted"):
-                    rec["deleted"] = True
-            else:
-                rec["first_seen"] = now
-                rec["revision"] = 1
-            data["events"][key] = rec
-        data["sources"][source] = {
-            "fetched_at": now, "window": window, "complete": bool(complete),
-            "failed": sorted({str(f) for f in failed}), "count": len(rows), "ttl": ttl,
-        }
-        save(data)
-    return len(rows)
+    n, err = _upsert_checked(records, source, window=window, complete=complete, failed=failed, ttl=ttl)
+    return 0 if err else n
 
 
 def remove_prefix_for_months(prefix: str, months: Iterable[str]) -> int:
@@ -156,17 +279,22 @@ def remove_prefix_for_months(prefix: str, months: Iterable[str]) -> int:
     if not want:
         return 0
     removed = 0
-    with _LOCK:
-        data = load()
-        for key, rec in list(data["events"].items()):
-            if not str(key).startswith(prefix):
-                continue
-            ym = str((rec or {}).get("start_utc") or (rec or {}).get("start_local") or "")[:7]
-            if ym in want:
-                data["events"].pop(key, None)
-                removed += 1
-        if removed:
-            save(data)
+    try:
+        with _store_lock():
+            data, err = _load_strict()
+            if err or data is None:
+                return 0
+            for key, rec in list(data["events"].items()):
+                if not str(key).startswith(prefix):
+                    continue
+                ym = str((rec or {}).get("start_utc") or (rec or {}).get("start_local") or "")[:7]
+                if ym in want:
+                    data["events"].pop(key, None)
+                    removed += 1
+            if removed and not save(data):
+                return 0
+    except OSError:
+        return 0
     return removed
 
 
@@ -207,40 +335,81 @@ def records(*, kinds: Optional[Iterable[str]] = None, sources: Optional[Iterable
 
 
 def prune(keep_past_days: int = KEEP_PAST_DAYS, tombstone_days: int = 180) -> int:
-    """古い API 由来レコードと古い tombstone を消す（``user:`` の予定は消さない）。"""
+    """古い API 由来レコードと古い tombstone を消す（``user:`` の予定は消さない）。
+
+    整理で消された月（または月の途中で保持期限をまたぐ月）のソース鮮度メタデータも
+    同時に失効させ、消えた月が「取得済み」と誤判定されないようにする。
+    """
     now = _now()
     removed = 0
-    with _LOCK:
-        data = load()
-        keep_past = now - keep_past_days * 86400
-        for key, rec in list(data["events"].items()):
-            if not isinstance(rec, dict):
-                data["events"].pop(key, None)
-                removed += 1
-                continue
-            kind = rec.get("kind")
-            if kind == "user" and not rec.get("deleted"):
-                continue                      # ユーザーの予定は永久に残す
-            stamp = rec.get("start_local") or rec.get("start_utc") or ""
-            if rec.get("deleted"):
-                if now - float(rec.get("deleted_at") or now) > tombstone_days * 86400:
+    sources_changed = False
+    try:
+        with _store_lock():
+            data, err = _load_strict()
+            if err or data is None:
+                return 0
+            keep_past = now - keep_past_days * 86400
+            pruned_yms = set()
+            import calendar as _cal
+            for key, rec in list(data["events"].items()):
+                if not isinstance(rec, dict):
                     data["events"].pop(key, None)
                     removed += 1
-                continue
-            import calendar as _cal
-            try:
-                when = _cal.timegm(time.strptime(str(stamp)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S"))
-            except (ValueError, OverflowError):
+                    continue
+                kind = rec.get("kind")
+                if kind == "user" and not rec.get("deleted"):
+                    continue                      # ユーザーの予定は永久に残す
+                stamp = rec.get("start_local") or rec.get("start_utc") or ""
+                if rec.get("deleted"):
+                    if now - float(rec.get("deleted_at") or now) > tombstone_days * 86400:
+                        data["events"].pop(key, None)
+                        removed += 1
+                    continue
                 try:
-                    when = _cal.timegm(time.strptime(str(stamp)[:10], "%Y-%m-%d"))
+                    when = _cal.timegm(time.strptime(str(stamp)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S"))
+                except (ValueError, OverflowError):
+                    try:
+                        when = _cal.timegm(time.strptime(str(stamp)[:10], "%Y-%m-%d"))
+                    except (ValueError, OverflowError):
+                        continue
+                if when < keep_past:
+                    data["events"].pop(key, None)
+                    removed += 1
+                    ym = str(stamp)[:7]
+                    if len(ym) == 7 and ym[4] == "-":
+                        pruned_yms.add((str(key).split(":", 1)[0], ym))
+            for prefix, ym in pruned_yms:
+                if prefix == "computed":
+                    if data["sources"].pop("computed:" + ym, None) is not None:
+                        sources_changed = True
+            for src_key in list(data["sources"].keys()):
+                if not src_key.startswith("computed:"):
+                    continue
+                ym = src_key.split(":", 1)[1]
+                try:
+                    month_start = _cal.timegm(time.strptime(ym + "-01", "%Y-%m-%d"))
                 except (ValueError, OverflowError):
                     continue
-            if when < keep_past:
-                data["events"].pop(key, None)
-                removed += 1
-        if removed:
-            save(data)
+                if month_start < keep_past:
+                    data["sources"].pop(src_key, None)
+                    sources_changed = True
+            if (removed or sources_changed) and not save(data):
+                return 0
+    except OSError:
+        return 0
     return removed
+
+
+def parse_iso_date(value):
+    """厳密な YYYY-MM-DD（10桁・実在日）だけを date に変換する。不正は None。"""
+    import datetime as dt
+    s = str(value or "").strip()
+    if not _ISO_DATE_RE.match(s):
+        return None
+    try:
+        return dt.date.fromisoformat(s)
+    except ValueError:
+        return None
 
 
 # ---- 日付・時刻の解析（ツール入口の防御的変換。テスト可能な純関数としてここに置く）----
@@ -321,7 +490,9 @@ def user_add(title: str, start_date, *, time_value=None, end_date=None, repeat: 
            "detail": str(note or "")[:400], "start_local": start_local, "end_local": end_local,
            "all_day": hhmm is None, "repeat": rep, "source": "ユーザー予定",
            "certainty": "user", "url": "", "venue": ""}
-    upsert([rec], "user", complete=True)
+    _n, err = _upsert_checked([rec], "user", complete=True)
+    if err:
+        return None, err
     return copy.deepcopy(rec), None
 
 
@@ -330,37 +501,51 @@ def user_remove(*, key=None, title=None, date=None) -> tuple:
 
     - 既に無い/既に削除済みなら ``(None, [], None)``＝エラーにしない（冪等）。
     - 題名＋日付で複数該当したら **削除せず候補を返す**（推測して消さない）。
+    - ``date`` が指定された場合は厳密な YYYY-MM-DD の実在日のみ受理し、完全一致で照合する。
     """
-    with _LOCK:
-        data = load()
-        cands = []
-        for k, rec in data["events"].items():
-            if not isinstance(rec, dict) or rec.get("deleted") or rec.get("kind") != "user":
-                continue
-            if key and k != str(key):
-                continue
-            if title and str(rec.get("title", "")).strip() != str(title).strip():
-                continue
-            if date and not str(rec.get("start_local", "")).startswith(str(date)[:10]):
-                continue
-            cands.append(k)
-        if not cands:
-            return None, [], None
-        if len(cands) > 1 and not key:
-            return None, [copy.deepcopy(data["events"][c]) for c in cands], None
-        target = str(key) if key else cands[0]
-        rec = data["events"].get(target)
-        if not rec:
-            return None, [], None
-        rec["deleted"] = True
-        rec["deleted_at"] = _now()
-        rec["last_seen"] = _now()
-        save(data)
-        return copy.deepcopy(rec), [], None
+    want_date = None
+    if date is not None and str(date).strip() != "":
+        parsed_d = parse_iso_date(date)
+        if parsed_d is None:
+            return None, [], "date は実在する日付を YYYY-MM-DD 形式で指定してください（受け取った値: {!r}）".format(
+                str(date)[:40])
+        want_date = parsed_d.isoformat()
+    try:
+        with _store_lock():
+            data, err = _load_strict()
+            if err or data is None:
+                return None, [], err or "カレンダーストアを読み取れませんでした"
+            cands = []
+            for k, rec in data["events"].items():
+                if not isinstance(rec, dict) or rec.get("deleted") or rec.get("kind") != "user":
+                    continue
+                if key and k != str(key):
+                    continue
+                if title and str(rec.get("title", "")).strip() != str(title).strip():
+                    continue
+                if want_date and str(rec.get("start_local", ""))[:10] != want_date:
+                    continue
+                cands.append(k)
+            if not cands:
+                return None, [], None
+            if len(cands) > 1 and not key:
+                return None, [copy.deepcopy(data["events"][c]) for c in cands], None
+            target = str(key) if key else cands[0]
+            rec = data["events"].get(target)
+            if not rec:
+                return None, [], None
+            rec["deleted"] = True
+            rec["deleted_at"] = _now()
+            rec["last_seen"] = _now()
+            if not save(data):
+                return None, [], "カレンダーストアへの保存に失敗しました（削除を反映できませんでした）"
+            return copy.deepcopy(rec), [], None
+    except OSError as e:
+        return None, [], "カレンダーストアのロックまたは書き込みに失敗しました: {}".format(e)
 
 
 def expand_user_occurrences(rec: dict, year: int, month: int) -> list:
-    """ユーザー予定を指定月の occurrence に展開する（repeat 対応・上限つき）。"""
+    """ユーザー予定を指定月の occurrence に展開する（repeat・月またぎ継続対応・上限つき）。"""
     import calendar as _cal
     import datetime as dt
     out = []
@@ -381,40 +566,51 @@ def expand_user_occurrences(rec: dict, year: int, month: int) -> list:
             span_days = 1
 
     base_date = dt.date(base.year, base.month, base.day)
+    search_start = max(base_date, first - dt.timedelta(days=span_days - 1))
+    seen = set()
 
     def emit(day_start: dt.date):
-        # 開始日より前の回は出さない（旧実装は daily/weekly/monthly/yearly が
-        # 開始前の年・月にも並び、予定が過去へ遡って見えていた）
-        if day_start < base_date:
+        # 開始日より前の回は出さない（issue #3）。対象月に重なる複数日予定は月初から継続表示する（issue #11）。
+        if day_start < base_date or day_start > last:
             return
-        if first <= day_start <= last:
-            s = dt.datetime.combine(day_start, base.time())
-            e = (dt.datetime.combine(day_start + dt.timedelta(days=span_days - 1), base.time())
-                 if span_days > 1 else None)
-            out.append((s, e))
+        day_end = day_start + dt.timedelta(days=span_days - 1)
+        if day_end < first:
+            return
+        vis_start = max(day_start, first)
+        s = dt.datetime.combine(vis_start, base.time())
+        e = dt.datetime.combine(day_end, base.time()) if span_days > 1 else None
+        pair = (s, e)
+        if pair not in seen:
+            seen.add(pair)
+            out.append(pair)
 
     if rep == "none":
-        d0 = dt.date(base.year, base.month, base.day)
-        d_end = d0 + dt.timedelta(days=span_days - 1)
-        if first <= d0 <= last:
-            emit(d0)
-        elif d0 < first <= d_end:
-            out.append((dt.datetime.combine(first, base.time()),
-                        dt.datetime.combine(d_end, base.time())))
+        emit(base_date)
     elif rep == "daily":
-        for i in range(days):
-            emit(first + dt.timedelta(days=i))
+        d = search_start
+        while d <= last:
+            emit(d)
+            d += dt.timedelta(days=1)
     elif rep == "weekly":
-        for i in range(days):
-            d = first + dt.timedelta(days=i)
-            if d.weekday() == dt.date(base.year, base.month, base.day).weekday():
-                emit(d)
+        offset = (base_date.weekday() - search_start.weekday()) % 7
+        d = search_start + dt.timedelta(days=offset)
+        while d <= last:
+            emit(d)
+            d += dt.timedelta(days=7)
     elif rep == "monthly":
-        if base.day <= days:
-            emit(dt.date(year, month, base.day))
+        y, m = search_start.year, search_start.month
+        while (y, m) <= (last.year, last.month):
+            if base_date.day <= _cal.monthrange(y, m)[1]:
+                emit(dt.date(y, m, base_date.day))
+            if m == 12:
+                y, m = y + 1, 1
+            else:
+                m += 1
     elif rep == "yearly":
-        if base.month == month and base.day <= days:
-            emit(dt.date(year, month, base.day))
+        for y in range(search_start.year, last.year + 1):
+            if base_date.day <= _cal.monthrange(y, base_date.month)[1]:
+                emit(dt.date(y, base_date.month, base_date.day))
+    out.sort(key=lambda pair: (pair[0], pair[1] or pair[0]))
     return out[:62]
 
 
@@ -432,10 +628,15 @@ def stats() -> dict:
 
 def kv_put(key: str, value) -> bool:
     """小さな付随データ（NASA の打ち上げリスト等）を TTL 付きで保存する。"""
-    with _LOCK:
-        data = load()
-        data.setdefault("kv", {})[str(key)] = {"at": _now(), "value": value}
-        return save(data)
+    try:
+        with _store_lock():
+            data, err = _load_strict()
+            if err or data is None:
+                return False
+            data.setdefault("kv", {})[str(key)] = {"at": _now(), "value": value}
+            return save(data)
+    except OSError:
+        return False
 
 
 def kv_get(key: str, ttl: Optional[float] = None, *, allow_stale: bool = False):

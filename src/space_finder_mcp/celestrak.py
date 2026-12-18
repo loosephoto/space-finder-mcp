@@ -23,7 +23,7 @@ import requests
 from functools import lru_cache
 from mcp.types import CallToolResult, TextContent
 from .cache import CACHE_ROOT
-from .input_utils import as_int, json_object
+from .input_utils import _parse_response_json, as_int
 from .name_common import expand_terms
 
 BASE = "https://celestrak.org/NORAD/elements/gp.php"
@@ -430,12 +430,16 @@ def _fetch_tle_cached(params_tuple: tuple) -> tuple:
     """
     p = dict(params_tuple)
     p["FORMAT"] = "JSON"
-    data = json_object(_get(p))
+    # CelesTrak の FORMAT=JSON は正常時に配列（list[dict]）、障害・エラー時に dict や
+    # 非 JSON（HTML 等）を返す。json_object を使うと正常配列が {} に潰れて全件消失する。
+    data = _parse_response_json(_get(p))
     if isinstance(data, dict) and (data.get("Error") or data.get("error")):
         raise requests.RequestException(
             "CelesTrak がエラー応答を返しました: {}".format(data))
     if not isinstance(data, list):
-        return ()
+        raise requests.RequestException(
+            "CelesTrak が想定外の形式（{}）を返しました".format(
+                "非JSON" if data is None else type(data).__name__))
     return tuple(d for d in data if isinstance(d, dict))
 
 

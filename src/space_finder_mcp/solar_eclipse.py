@@ -161,9 +161,20 @@ def _zone_offset(zone, when):
     if zone is None or when is None:
         return None
     try:
-        return zone.utcoffset(when.replace(tzinfo=datetime.timezone.utc)).total_seconds() / 3600.0
+        utc_dt = when if when.tzinfo is not None else when.replace(tzinfo=datetime.timezone.utc)
+        off = utc_dt.astimezone(zone).utcoffset()
+        return None if off is None else off.total_seconds() / 3600.0
     except Exception:
         return None
+
+
+def _has_tz_zone(lat, lon) -> bool:
+    """指定座標に有効な IANA タイムゾーン名（メモリまたはディスク）があるかを返す。"""
+    lat, lon = as_float(lat, 0.0, -90.0, 90.0), as_float(lon, 0.0, -180.0, 180.0)
+    key = (round(lat, 1), round(lon, 1))
+    names = _local_tz.__dict__.get("_names") or {}
+    name = names.get(key) or _tz_names_disk().get(_tz_key(*key))
+    return _tz_zone(name) is not None
 
 
 def _local_tz(lat, lon, when=None):

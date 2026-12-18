@@ -268,6 +268,23 @@ def _energy_compare(kt) -> str:
     return "（広島型原爆 約15kt の約 {:.3g}%）".format(ratio * 100.0)
 
 
+def _sentry_energy_text(energy_mt) -> str:
+    """Sentry の衝突エネルギー(Mt)を Mt/kt 併記と広島型原爆比で整形する。
+
+    JPL Sentry API の energy 単位は TNT 換算の Mt（メガトン）。
+    1 Mt = 1,000 kt へ換算してから kt 基準の _energy_compare に渡す。
+    """
+    mt = _num(energy_mt)
+    if mt is None:
+        return "不明"
+    kt = mt * 1000.0
+    return "{} / {}{}".format(
+        _fmt_num(mt, " Mt"),
+        _fmt_num(kt, " kt"),
+        _energy_compare(kt),
+    )
+
+
 def _entry_speed(rec: dict) -> Optional[float]:
     """突入速度(km/s)を速度成分 vx,vy,vz から算出する（各成分は欠測しうる）。"""
     comps = [_num(rec.get("v" + a)) for a in ("x", "y", "z")]
@@ -337,6 +354,36 @@ def _parse_event_time(value) -> Optional[_dt.datetime]:
         return None
 
 
+_TS_LOCK = threading.Lock()
+_BUILTIN_TS = None
+
+
+def _builtin_timescale():
+    """TDB→UTC 換算用の Skyfield Timescale（同梱データのみ・通信なし）を共有する。"""
+    global _BUILTIN_TS
+    if _BUILTIN_TS is None:
+        with _TS_LOCK:
+            if _BUILTIN_TS is None:
+                from skyfield.api import load
+                _BUILTIN_TS = load.timescale(builtin=True)
+    return _BUILTIN_TS
+
+
+def _tdb_to_utc(jd_val, cd_dt: Optional[_dt.datetime]) -> Optional[_dt.datetime]:
+    """JPL CAD の TDB（jd 優先、無ければ cd）を UTC の naive datetime（秒丸め）へ換算する。"""
+    ts = _builtin_timescale()
+    jd_f = _num(jd_val)
+    if jd_f is not None:
+        t = ts.tdb_jd(jd_f)
+    elif cd_dt is not None:
+        t = ts.tdb(cd_dt.year, cd_dt.month, cd_dt.day,
+                   cd_dt.hour, cd_dt.minute, cd_dt.second)
+    else:
+        return None
+    utc = t.utc_datetime().replace(tzinfo=None)
+    return (utc + _dt.timedelta(microseconds=500_000)).replace(microsecond=0)
+
+
 def _iso_z(moment: _dt.datetime) -> str:
     """UTC の ISO8601（末尾 Z）。蓄積ストアはこの形式だけを受け取る。"""
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -365,9 +412,14 @@ def _neo_calendar_records(results: list, *, days: int, dist: float,
     """
     out = []
     for row in results:
-        when = _parse_event_time(row.get("close_approach"))
-        if when is None:
+        tdb_dt = _parse_event_time(row.get("close_approach"))
+        jd_val = _num(row.get("close_approach_jd") if "close_approach_jd" in row else row.get("jd"))
+        if tdb_dt is None and jd_val is None:
             continue
+        utc_dt = _tdb_to_utc(jd_val, tdb_dt)
+        if utc_dt is None:
+            continue
+        key_dt = tdb_dt or utc_dt
         des = str(row.get("designation") or "?").strip() or "?"
         lunar = row.get("distance_lunar")
         title = ("{} 接近（{:.1f} 月距離）".format(des, lunar) if lunar is not None
@@ -394,13 +446,13 @@ def _neo_calendar_records(results: list, *, days: int, dist: float,
             bits.append("H={}".format(_fmt_num(row.get("h"), digits=4)))
         bits.append("接近時刻の不確かさ {}".format(row.get("uncertainty") or "不明"))
         bits.append("**接近 ≠ 衝突**")
-        bits.append("接近時刻は TDB（UTC とは最大約1分差）")
+        bits.append("接近時刻は TDB（カレンダーは UTC へ換算して現地時刻表示）")
         bits.append("蓄積元: neo_close_approach（JPL CNEOS CAD・{}日/{} au 以内・{} の照会）".format(
             days, "{:g}".format(dist), kind))
         out.append({
-            "key": "neo:{}:{}".format(des, when.strftime("%Y%m%dT%H%M")),
+            "key": "neo:{}:{}".format(des, key_dt.strftime("%Y%m%dT%H%M")),
             "kind": "neo", "title": title, "detail": "／".join(bits),
-            "start_utc": _iso_z(when), "solid": True,
+            "start_utc": _iso_z(utc_dt), "solid": True,
             "source": "JPL CNEOS (CAD)／neo_close_approach の呼び出しで蓄積",
             "url": row.get("url") or "", "certainty": "computed",
         })
@@ -652,6 +704,7 @@ def _cad_result_row(rec: dict, object_type: str, *, hazardous_only: bool,
         "fullname": str(rec.get("fullname") or "").strip() or None,
         "orbit_id": rec.get("orbit_id"),
         "close_approach": str(rec.get("cd") or "").strip(),
+        "close_approach_jd": _num(rec.get("jd")),
         "distance_au": _num(rec.get("dist")),
         "distance_km": None if km is None else round(km, 1),
         "distance_lunar": None if lunar is None else round(lunar, 3),
@@ -949,7 +1002,8 @@ def _sentry_object_result(des: str, payload: dict) -> CallToolResult:
     vis = _records(payload)
     ip = _num(summary.get("ip"))
     dia_km = _num(summary.get("diameter"))
-    energy_kt = _num(summary.get("energy"))
+    energy_mt = _num(summary.get("energy"))
+    energy_kt = None if energy_mt is None else round(energy_mt * 1000.0, 6)
     lines = [
         "☄️ **JPL Sentry 衝突リスク詳細: {}**".format(
             str(summary.get("fullname") or summary.get("des") or des).strip()),
@@ -961,23 +1015,30 @@ def _sentry_object_result(des: str, payload: dict) -> CallToolResult:
             summary.get("method") or "不明"),
         "- パレルモスケール PS(累積) {} ／ PS(最大) {}".format(
             summary.get("ps_cum") or "不明", summary.get("ps_max") or "不明"),
-        "- 衝突エネルギー {}".format(
-            _fmt_num(energy_kt, " kt") + _energy_compare(energy_kt)
-            if energy_kt is not None else "不明"),
+        "- 衝突エネルギー {}".format(_sentry_energy_text(energy_mt)),
     ]
-    for vi in vis[:5]:
-        lines.append("- 仮想衝突: {} ／ 確率 {} ／ PS {} ／ エネルギー {}{}".format(
+    vis_out = []
+    for vi in vis:
+        vi_copy = dict(vi)
+        vi_mt = _num(vi.get("energy"))
+        vi_copy["energy_mt"] = vi_mt
+        vi_copy["energy_kt"] = None if vi_mt is None else round(vi_mt * 1000.0, 6)
+        vis_out.append(vi_copy)
+    for vi in vis_out[:5]:
+        lines.append("- 仮想衝突: {} ／ 確率 {} ／ PS {} ／ エネルギー {}".format(
             vi.get("date") or "不明", _fmt_prob(_num(vi.get("ip"))),
-            vi.get("ps") or "不明", _fmt_num(vi.get("energy"), " kt"),
-            _energy_compare(vi.get("energy"))))
-    if len(vis) > 5:
+            vi.get("ps") or "不明", _sentry_energy_text(vi.get("energy"))))
+    if len(vis_out) > 5:
         lines.append("- …ほか {} 件の仮想衝突（`structuredContent.results` に全件）".format(
-            len(vis) - 5))
+            len(vis_out) - 5))
     lines += _risk_notes()
     return CallToolResult(
         content=[TextContent(type="text", text="\n".join(lines))],
         structuredContent={
             "source": "NASA/JPL CNEOS Sentry", "mode": "object", "designation": des,
-            "summary": summary, "virtual_impactors": len(vis),
-            "shown": min(len(vis), 5), "results": vis,
+            "energy_unit": "Mt",
+            "impact_energy_mt": energy_mt,
+            "impact_energy_kt": energy_kt,
+            "summary": summary, "virtual_impactors": len(vis_out),
+            "shown": min(len(vis_out), 5), "results": vis_out,
         })

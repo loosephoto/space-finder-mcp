@@ -123,7 +123,7 @@ def copernicus_search(collection: str = "sentinel-2-l2a", bbox: Optional[str] = 
             structuredContent={"error": "bad max_cloud_cover", "max_cloud_cover": max_cloud_cover},
         )
     if cloud is not None:
-        body["filter"] = {"op": "<", "args": [{"property": "eo:cloud_cover"}, cloud]}
+        body["filter"] = {"op": "<=", "args": [{"property": "eo:cloud_cover"}, cloud]}
     try:
         r = requests.post(f"{STAC}/search", headers=UA, json=body, timeout=(35, 35))
         r.raise_for_status()

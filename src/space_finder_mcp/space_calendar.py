@@ -47,7 +47,7 @@ from .launch import (
     blocked_left, blocked_message, cached_upcoming_rows,
     fetch_rll_fallback, ll2_headers, note_429, reset_blocked,
 )
-from .solar_eclipse import _load, _local_tz, _local_tz_offline, _resolve_place, _tz_label
+from .solar_eclipse import _has_tz_zone, _load, _local_tz, _local_tz_offline, _resolve_place, _tz_label_span
 
 LL2 = "https://ll.thespacedevs.com/2.3.0"
 NASA_EVENT_API = "https://www.nasa.gov/wp-json/wp/v2/event"
@@ -295,16 +295,24 @@ def _shift(year: int, month: int, delta: int):
     return idx // 12, idx % 12 + 1
 
 
-def _computed_month(year: int, month: int, off: float) -> None:
-    """その月の天文現象をローカル計算して蓄積する（決定的なので期限なしでキャッシュ）。"""
-    src = "computed:{:04d}-{:02d}".format(year, month)
-    if store.source_is_fresh(src, store.TTL_NEVER, window="v1"):
-        return
+COMPUTED_WINDOW = "v2"
+
+
+def _month_within_retention(year: int, month: int, keep_past_days: int = store.KEEP_PAST_DAYS) -> bool:
+    """対象月の全日が蓄積ストアの保持期限（KEEP_PAST_DAYS）内に収まるかを返す。"""
+    month_start = dt.datetime(year, month, 1, tzinfo=dt.timezone.utc).timestamp()
+    return month_start >= (store._now() - keep_past_days * 86400)
+
+
+def _compute_month_records(year: int, month: int, off: float) -> tuple:
+    """その月の天文現象をローカル計算し、(records, wt0_iso, wt1_iso) を返す。"""
     loader, eph = _load()
     ts = loader.timescale()
     first, nxt = _month_span(year, month)
-    wt0 = _ts_utc(ts, dt.datetime.combine(first, dt.time(0)) - dt.timedelta(hours=off + 24))
-    wt1 = _ts_utc(ts, dt.datetime.combine(nxt, dt.time(0)) - dt.timedelta(hours=off - 24))
+    wt0_dt = dt.datetime.combine(first, dt.time(0)) - dt.timedelta(hours=off + 24)
+    wt1_dt = dt.datetime.combine(nxt, dt.time(0)) - dt.timedelta(hours=off - 24)
+    wt0 = _ts_utc(ts, wt0_dt)
+    wt1 = _ts_utc(ts, wt1_dt)
     recs = []
 
     def add(t, kind, title, detail, cert, tag):
@@ -334,7 +342,27 @@ def _computed_month(year: int, month: int, off: float) -> None:
                 "all_day": False, "solid": True, "source": "JPL DE421 + Skyfield",
                 "url": "", "certainty": "approx",
             })
-    store.upsert(recs, src, window="v1", complete=True, ttl=store.TTL_NEVER)
+    return recs, _iso_z(wt0_dt), _iso_z(wt1_dt)
+
+
+def _computed_month(year: int, month: int, off: float) -> list:
+    """その月の天文現象をローカル計算する。
+
+    保持期限内の月は蓄積ストアへ永続保存（旧バージョンの誤計算レコードも置換）して [] を返す。
+    保持期限より前の過去月・境界月は永続保存と表示用計算を分離し、表示用レコード列をそのまま返す。
+    """
+    src = "computed:{:04d}-{:02d}".format(year, month)
+    ym = "{:04d}-{:02d}".format(year, month)
+    if store.source_is_fresh(src, store.TTL_NEVER, window=COMPUTED_WINDOW):
+        return []
+    recs, wt0_iso, wt1_iso = _compute_month_records(year, month, off)
+    if _month_within_retention(year, month):
+        store._upsert_checked(
+            recs, src, window=COMPUTED_WINDOW, complete=True, ttl=store.TTL_NEVER,
+            clear_computed_range=(wt0_iso, wt1_iso, ym),
+        )
+        return []
+    return recs
 
 
 def _ensure_coverage(year: int, month: int, off: float) -> list:
@@ -407,7 +435,6 @@ def _ensure_coverage(year: int, month: int, off: float) -> list:
     jaxa_err = _jaxa_public_events(off)
     if jaxa_err:
         warnings.append("JAXA 施設公開: {}".format(jaxa_err))
-    _computed_month(year, month, off)
     nasa_items = store.kv_get("corroboration_map_v1", store.TTL_NASA_LIST)
     if nasa_items is None:
         items, err = _nasa_launch_list()
@@ -420,18 +447,37 @@ def _ensure_coverage(year: int, month: int, off: float) -> list:
     return warnings
 
 
-def _assemble(year: int, month: int, off: float, kinds, corr: dict):
+def _assemble(year: int, month: int, off: float, kinds, corr: dict, *,
+              tz_fn=None, extra_records=None):
     """その月（観測地のローカル月）のイベントを蓄積ストアから組み立てる。
 
     - start_local（予定・公開イベント）はフローティングなローカルとしてそのまま使う
       （place を変えても自分の予定が動かない）。start_utc は観測地の現地時刻へ変換する。
+    - tz_fn が渡された場合はイベントごとの UTC 瞬間に対してオフセットを引き、
+      月内の夏時間切り替え前後でも正確な現地時刻と対象月を判定する。
     - 日付が確定していない打ち上げ（solid=False）は日付セルに置かず tray に回す
       （年末のプレースホルダを日付セルに描くと架空の予定になる: LL2 実測 88 件）。
     """
     first, nxt = _month_span(year, month)
     want = None if not kinds or "all" in kinds else set(kinds)
     drawn, tray = [], []
-    for rec in store.records():
+    all_recs = store.records()
+    if extra_records:
+        extra_by_key = {str(r.get("key")): r for r in extra_records if isinstance(r, dict) and r.get("key")}
+        # 過去月の表示用計算結果があるときは、同月の旧 computed レコードを置換する
+        ym = "{:04d}-{:02d}".format(year, month)
+        filtered = []
+        for rec in all_recs:
+            rk = str(rec.get("key") or "")
+            if rk in extra_by_key:
+                continue
+            if rk.startswith("computed:"):
+                st = str(rec.get("start_utc") or rec.get("start_local") or "")
+                if st.startswith(ym):
+                    continue
+            filtered.append(rec)
+        all_recs = filtered + list(extra_by_key.values())
+    for rec in all_recs:
         kind = rec.get("kind")
         if want is not None and kind not in want:
             continue
@@ -458,7 +504,8 @@ def _assemble(year: int, month: int, off: float, kinds, corr: dict):
                 s = _from_iso_z(str(rec["start_utc"]))
                 if s is None:
                     continue
-                cases.append((s + dt.timedelta(hours=off), None, False))
+                ev_off = float(tz_fn(s)) if tz_fn is not None else float(off)
+                cases.append((s + dt.timedelta(hours=ev_off), None, False))
         for s, e, all_day in cases:
             if not (first <= s.date() < nxt):
                 continue
@@ -619,15 +666,16 @@ def _png_bytes(img) -> bytes:
 def _event_line(ev: dict) -> str:
     """本文（テキスト）に並べる1行。画像を描画しないハーネスでも予定が読めるようにする。"""
     stamp = "終日" if ev["all_day"] else ev["dt"].strftime("%H:%M")
-    span = (" 〜{:02d}/{:02d}".format(ev["end"].month, ev["end"].day)
-            if ev.get("end") and ev["end"] != ev["date"] else "")
-    # ヘッダは「日付・時刻・カテゴリ・内容」の4列なので、行も4セルに分ける
-    bits = ["| {} | {} | {} | {} |".format(ev["date"].isoformat(), stamp,
-                                          store.KINDS.get(ev["kind"], ("?",))[0],
-                                          ev["title"].replace("|", "/"))]
+    span = ""
+    if ev.get("end") and ev["end"] != ev["date"]:
+        if ev["end"].year != ev["date"].year:
+            span = " 〜{}".format(ev["end"].isoformat())
+        else:
+            span = " 〜{:02d}/{:02d}".format(ev["end"].month, ev["end"].day)
+    date_cell = ev["date"].isoformat() + span
     tail = []
     if ev.get("venue"):
-        tail.append(ev["venue"])
+        tail.append(str(ev["venue"]).replace("|", "/"))
     if ev.get("corroborated") and ev.get("nasa_url"):
         tail.append("[NASA 公式ページ]({})".format(ev["nasa_url"]))
     elif ev.get("url"):
@@ -639,9 +687,12 @@ def _event_line(ev: dict) -> str:
     if ev["certainty"] in ("unverified", "date-unknown", "approx"):
         tail.append("（{}）".format({"unverified": "要確認", "date-unknown": "日付未定",
                                     "approx": "目安"}.get(ev["certainty"], ev["certainty"])))
+    content_cell = str(ev["title"]).replace("|", "/")
     if tail:
-        bits.append(" " + " ／ ".join(tail) + span)
-    return "".join(bits)
+        content_cell += " " + " ／ ".join(tail)
+    # ヘッダは「日付・時刻・カテゴリ・内容」の4列なので、終了日・補足もすべて4セルの内側に収める
+    return "| {} | {} | {} | {} |".format(
+        date_cell, stamp, store.KINDS.get(ev["kind"], ("?",))[0], content_cell)
 
 
 def space_calendar(year: Optional[int] = None, month: Optional[int] = None, place: str = "東京",
@@ -719,12 +770,24 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
 
     try:
         warnings = _ensure_coverage(year_i, month_i, off)
+        store.prune()
+        extra_computed = _computed_month(year_i, month_i, off)
     except EphemerisUnavailable as ex:          # 取得手順つきの文面をそのまま返す
         return error_result(ex)
-    store.prune()
     corr = store.kv_get("corroboration_map_v1", None, allow_stale=True) or {}
-    drawn, tray = _assemble(year_i, month_i, off, kinds_set, corr)
-    tz_label = _tz_label(off)
+    tz_fn = lambda u: _local_tz(la, lo, when=u)
+    drawn, tray = _assemble(year_i, month_i, off, kinds_set, corr,
+                            tz_fn=tz_fn, extra_records=extra_computed)
+    first_d, nxt_d = _month_span(year_i, month_i)
+    last_d = nxt_d - dt.timedelta(days=1)
+    month_offs = [
+        tz_fn(dt.datetime(first_d.year, first_d.month, 1, 12)),
+        tz_fn(dt.datetime(year_i, month_i, 15, 12)),
+        tz_fn(dt.datetime(last_d.year, last_d.month, last_d.day, 23)),
+    ]
+    tz_is_estimate = not _has_tz_zone(la, lo)
+    tz_label = _tz_label_span(month_offs)
+    tz_note = "（タイムゾーン不明のため経度から概算）" if tz_is_estimate else ""
     try:
         img, verify = _render(year_i, month_i, place_ja, tz_label, off, drawn, tray, warnings)
     except EphemerisUnavailable as ex:          # 取得手順つきの文面をそのまま返す
@@ -737,7 +800,7 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
     counts = {k: sum(1 for e in drawn if e["kind"] == k) for k in store.KIND_ORDER}
     nasa_hits = sum(1 for e in drawn + tray if e.get("corroborated"))
     notes = figure_notes(extra=[
-        "対象: {}年{}月 ／ 基準地 {}（{}）".format(year_i, month_i, place, tz_label),
+        "対象: {}年{}月 ／ 基準地 {}（{}{}）".format(year_i, month_i, place_ja, tz_label, tz_note),
         "イベントは月間で {} 件（{}）。日付セルに描いたのは {} 件（1 日 3 件を超えるセルは"
         "「＋N 件」にまとめ、{} 件は図に描いていない）".format(
             len(drawn),
@@ -771,13 +834,14 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
         notes=notes,
         caption="{}年{}月の宇宙・天文カレンダー（基準地 {}・{}）。日付セルに描いたイベント {} 件"
                 "（{}）、日付が確定していない打ち上げ {} 件。".format(
-                    year_i, month_i, place, tz_label, verify["checked"],
+                    year_i, month_i, place_ja, tz_label, verify["checked"],
                     "、".join("{} {} 件".format(store.KINDS[k][0], counts[k]) for k in store.KIND_ORDER),
                     len(tray)),
         verify=verify)
     lines = [media_link_line("{}年{}月の宇宙・天文カレンダー".format(year_i, month_i),
                              path=out_path, kind="figure"),
-             "🪐 **{}年{}月 宇宙・天文イベントカレンダー**（基準地 {}・{}）".format(year_i, month_i, place, tz_label)]
+             "🪐 **{}年{}月 宇宙・天文イベントカレンダー**（基準地 {}・{}{}）".format(
+                 year_i, month_i, place_ja, tz_label, tz_note)]
     if warnings:
         lines.append("⚠️ " + " ／ ".join(warnings))
     lines += ["", "| 日付 | 時刻 | カテゴリ | 内容 |", "|---|---|---|---|"]
@@ -792,10 +856,11 @@ def space_calendar(year: Optional[int] = None, month: Optional[int] = None, plac
         content=[TextContent(type="text", text="\n".join(lines)),
                  ImageContent(type="image", data=__import__("base64").b64encode(png).decode("ascii"),
                               mimeType="image/png",
-                              altText="{}年{}月 宇宙・天文イベントカレンダー（{}）".format(year_i, month_i, place))],
+                              altText="{}年{}月 宇宙・天文イベントカレンダー（{}）".format(year_i, month_i, place_ja))],
         structuredContent={
             "year": year_i, "month": month_i, "place": place_ja, "lat": la, "lon": lo,
-            "tz_label": tz_label, "tz_offset": off, "kinds": sorted(kinds_set) if kinds_set else "all",
+            "tz_label": tz_label, "tz_offset": off, "tz_is_estimate": tz_is_estimate,
+            "kinds": sorted(kinds_set) if kinds_set else "all",
             "events": [{k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else v)
                         for k, v in e.items()} for e in drawn],
             "undated_launches": [{k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else v)
@@ -870,11 +935,23 @@ def calendar_event_remove(id: Optional[str] = None, title: Optional[str] = None,
         date: 予定の日付 YYYY-MM-DD（title と併用して1件に絞る）。
     """
     if not id and not title:
-        return _err("id か title を指定してください（`calendar_events` で一覧と ID を確認できます）")
-    d = str(date)[:10] if date else None
+        return CallToolResult(
+            content=[TextContent(type="text", text="⚠️ id か title を指定してください（`calendar_events` で一覧と ID を確認できます）")],
+            structuredContent={"error": "id か title を指定してください", "removed": False})
+    d = None
+    if date is not None and str(date).strip() != "":
+        parsed_d = store.parse_iso_date(date)
+        if parsed_d is None:
+            msg = "date は実在する日付を YYYY-MM-DD 形式で指定してください（受け取った値: {!r}）".format(str(date)[:40])
+            return CallToolResult(
+                content=[TextContent(type="text", text="⚠️ " + msg)],
+                structuredContent={"error": msg, "removed": False})
+        d = parsed_d.isoformat()
     removed, cands, err = store.user_remove(key=id, title=title, date=d)
     if err:
-        return _err(err)
+        return CallToolResult(
+            content=[TextContent(type="text", text="⚠️ " + err)],
+            structuredContent={"error": err, "removed": False})
     if cands:
         lines = ["複数の予定が該当したため削除していません。id を指定してください:"]
         for c in cands:
@@ -922,9 +999,10 @@ def calendar_events(year: Optional[int] = None, month: Optional[int] = None, pla
                     .format(place, str(ex)[:120]))
     if res is None:
         return _err("観測地を解決できませんでした: {!r}".format(place))
+    la, lo = res
     # この経路は「外部APIを呼ばない」契約なので、オフセットも通信せずに決める
-    off = _local_tz_offline(res[0], res[1])
-    today = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=off)).date()
+    off_now = _local_tz_offline(la, lo)
+    today = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(hours=off_now)).date()
     year_i = as_int(year, today.year)
     month_i = as_int(month, today.month)
     if month is not None and (month_i is None or not (1 <= month_i <= 12)):
@@ -941,10 +1019,33 @@ def calendar_events(year: Optional[int] = None, month: Optional[int] = None, pla
     # 一覧だけを使い続けても古いデータが残らないように、ここでも保持期限を適用する
     # （space_calendar と同じ KEEP_PAST_DAYS。有効なユーザー予定は対象外）
     store.prune()
+    off = _local_tz_offline(la, lo, when=dt.datetime(year_i, month_i, 15, 12))
+    # 旧計算バージョン（v1 等）の天文現象がストアに残っている場合のみ、ローカル天体暦で更新する（HTTP 0回）
+    extra_computed = []
+    comp_src = "computed:{:04d}-{:02d}".format(year_i, month_i)
+    comp_meta = store.source_meta(comp_src)
+    if comp_meta and comp_meta.get("window") != COMPUTED_WINDOW:
+        try:
+            extra_computed = _computed_month(year_i, month_i, off)
+        except Exception:
+            extra_computed = []
     corr = store.kv_get("corroboration_map_v1", None, allow_stale=True) or {}
-    drawn, tray = _assemble(year_i, month_i, off, kinds_set, corr)
+    tz_fn = lambda u: _local_tz_offline(la, lo, when=u)
+    drawn, tray = _assemble(year_i, month_i, off, kinds_set, corr,
+                            tz_fn=tz_fn, extra_records=extra_computed)
+    first_d, nxt_d = _month_span(year_i, month_i)
+    last_d = nxt_d - dt.timedelta(days=1)
+    month_offs = [
+        tz_fn(dt.datetime(first_d.year, first_d.month, 1, 12)),
+        tz_fn(dt.datetime(year_i, month_i, 15, 12)),
+        tz_fn(dt.datetime(last_d.year, last_d.month, last_d.day, 23)),
+    ]
+    tz_is_estimate = not _has_tz_zone(la, lo)
+    tz_label = _tz_label_span(month_offs)
+    tz_note = "・経度概算" if tz_is_estimate else ""
     counts = {k: sum(1 for e in drawn if e["kind"] == k) for k in store.KIND_ORDER}
-    lines = ["📅 **{}年{}月のイベント一覧**（蓄積ストア・基準地 {}）".format(year_i, month_i, place)]
+    lines = ["📅 **{}年{}月のイベント一覧**（蓄積ストア・基準地 {}・{}{}）".format(
+        year_i, month_i, place, tz_label, tz_note)]
     if not drawn and not tray:
         lines.append("該当するイベントがありません（`space_calendar` で取得するか、kinds を確認してください）。")
     if drawn:
@@ -960,7 +1061,9 @@ def calendar_events(year: Optional[int] = None, month: Optional[int] = None, pla
     return CallToolResult(
         content=[TextContent(type="text", text="\n".join(lines))],
         structuredContent={
-            "year": year_i, "month": month_i, "place": place, "counts": counts,
+            "year": year_i, "month": month_i, "place": place,
+            "tz_label": tz_label, "tz_is_estimate": tz_is_estimate,
+            "counts": counts,
             "events": [{k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else v)
                         for k, v in e.items()} for e in drawn],
             "undated_launches": [{k: (v.isoformat() if isinstance(v, (dt.date, dt.datetime)) else v)
@@ -1219,7 +1322,8 @@ def _planet_events(eph, ts, t0, t1):
             if is_inner:
                 label = "内合（太陽の手前・観測不向き）" if p == 0 else "外合（太陽の向こう・観測不向き）"
             else:
-                label = "衝（観測好機）" if p == 0 else "合（太陽と同方向・観測不向き）"
+                # Skyfield almanac.oppositions_conjunctions は外惑星で 0=合・1=衝
+                label = "合（太陽と同方向・観測不向き）" if p == 0 else "衝（観測好機）"
             out.append((t, "{}が{}".format(name, label), "地心での太陽との離角が極値"))
     steps = int((t1.tt - t0.tt) * 24) + 1
     series = {k: [] for _, k in inner_bodies}
@@ -1245,12 +1349,19 @@ def _planet_events(eph, ts, t0, t1):
 
 def _eclipses(eph, ts, t0, t1):
     """日食・月食の有無（地球のどこかで起こるか。観測地での可視は solar_eclipse_series 側）。"""
+    from skyfield import eclipselib
     out, e = [], eph["earth"]
     for t, nm in _phases(eph, ts, t0, t1):
+        if nm != "新月":
+            continue
         sep = e.at(t).observe(eph["moon"]).apparent().separation_from(
             e.at(t).observe(eph["sun"]).apparent()).degrees
-        if nm == "新月" and sep < 1.6:
+        if sep < 1.6:
             out.append((t, "日食（地球のどこかで・離角 {:.2f}°）".format(sep), "観測地での可視は別判定"))
-        if nm == "満月" and abs(180.0 - sep) < 1.6:
-            out.append((t, "月食（地球のどこかで・離角 {:.2f}°）".format(abs(180.0 - sep)), "観測地での可視は別判定"))
+    lunar_kind_ja = {0: "半影", 1: "部分", 2: "皆既"}
+    ltimes, lcodes, _details = eclipselib.lunar_eclipses(t0, t1, eph)
+    for t, code in zip(ltimes, lcodes):
+        kind_ja = lunar_kind_ja.get(int(code), str(eclipselib.LUNAR_ECLIPSES[int(code)]))
+        out.append((t, "月食（{}・地球のどこかで）".format(kind_ja),
+                    "食の最大時刻（満月時刻とは別）・観測地での可視は別判定"))
     return out

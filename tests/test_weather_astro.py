@@ -263,10 +263,14 @@ class AstronomyWeatherToolTests(unittest.TestCase):
 
     def setUp(self):
         self._old_get = requests.get
+        self._old_now = wa._local_now_from_payload
+        # フィクスチャは 2026-10-23 の予報なので、当日の午前中（09:00）を基準時刻に固定する。
+        wa._local_now_from_payload = lambda d: dt.datetime(2026, 10, 23, 9, 0)
         wa.astronomy_weather.cache_clear()
 
     def tearDown(self):
         requests.get = self._old_get
+        wa._local_now_from_payload = self._old_now
         wa.astronomy_weather.cache_clear()
 
     def _payload(self):

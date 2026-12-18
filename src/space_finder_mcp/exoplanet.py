@@ -54,6 +54,12 @@ def _lit(v) -> str:
     return "'" + str(v).replace("'", "").replace("%", "") + "'"
 
 
+def _like_lit(v, *, left: str = "", right: str = "") -> str:
+    """LIKE 句用リテラル（利用者入力から ' と % を除いた後に検索用ワイルドカードを付ける）。"""
+    clean = str(v).replace("'", "").replace("%", "")
+    return "'" + left + clean + right + "'"
+
+
 def _tap(adql: str) -> tuple:
     """TAP に ADQL を投げ (JSON, エラー) を返す。"""
     try:
@@ -102,16 +108,23 @@ def _where(object_name, method, max_distance_pc, since_year, earth_like) -> tupl
     conds, notes = [], []
     if object_name:
         o = " ".join(str(object_name).split())
-        like = " OR ".join(
-            "(lower(hostname) LIKE {} OR lower(pl_name) LIKE {})".format(
-                _lit("%" + t.lower() + "%"), _lit("%" + t.lower() + "%"))
-            for t in _name_terms(o))
-        conds.append("(" + like + ")")
+        parts = []
+        for t in _name_terms(o):
+            clean_t = t.lower().replace("'", "").replace("%", "").strip()
+            if not clean_t:
+                continue
+            pat = _like_lit(clean_t, left="%", right="%")
+            parts.append("(lower(hostname) LIKE {} OR lower(pl_name) LIKE {})".format(pat, pat))
+        conds.append("(" + (" OR ".join(parts) if parts else "1=0") + ")")
         notes.append("天体名 {}".format(o))
     if method:
         m = " ".join(str(method).split()).lower()
         m = METHODS.get(m, m)
-        conds.append("lower(discoverymethod) LIKE {}".format(_lit("%" + m + "%")))
+        clean_m = m.replace("'", "").replace("%", "").strip()
+        if clean_m:
+            conds.append("lower(discoverymethod) LIKE {}".format(_like_lit(clean_m, left="%", right="%")))
+        else:
+            conds.append("1=0")
         notes.append("発見手法 {}".format(m))
     d = as_float(max_distance_pc, None, 0.0, 1e9)
     if max_distance_pc is not None and d is not None:
@@ -139,7 +152,7 @@ def _candidates(prefix: str, limit: int = 12) -> list:
     if not p:
         return []
     data, err = _tap("SELECT DISTINCT TOP {} hostname FROM pscomppars WHERE "
-                     "lower(hostname) LIKE {}".format(limit, _lit(p.lower() + "%")))
+                     "lower(hostname) LIKE {}".format(limit, _like_lit(p.lower(), right="%")))
     if err or not isinstance(data, list):
         return []
     return [r.get("hostname") for r in data if r.get("hostname")]
