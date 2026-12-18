@@ -16,7 +16,7 @@
 ## 🧭 この README の読み進め方
 
 - **初めて使う**：できること・できないこと → インストール → MCPクライアントへの登録 → 会話での頼み方。
-- **ツールを探す**：ツール一覧（71本）→ ツール詳細。
+- **ツールを探す**：ツール一覧（74本）→ ツール詳細。
 - **図や出力を読む**：出力の読み方 → 図の注記（figure/1）→ 応答方式。
 - **動かない・結果がおかしい**：つまずいたとき → 開発・検証。
 - **開発・データを触る**：開発・検証 → CLAUDE.md / AGENTS.md / `.claude/rules/`。
@@ -133,7 +133,7 @@ Hermes Agent のようなリッチなクライアントは `ImageContent` をそ
 
 ## 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.68.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.68.0)）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.69.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.69.0)）。
 
 **README では履歴を二重管理しません** — 同じ内容を2か所に書くと必ず片方が古くなるため、変更点はリリース時に GitHub Releases の本文へ書きます（手順は [`CLAUDE.md`](CLAUDE.md) の「リリース手順」）。
 
@@ -330,7 +330,7 @@ codex mcp list
 |:--|:--|
 | [`CLAUDE.md`](CLAUDE.md) | Claude Code 用プロジェクトガイド（セットアップ・規約・検証・リリース手順） |
 | [`AGENTS.md`](AGENTS.md) | Codex など `AGENTS.md` を読むエージェント向けガイド |
-| [`SKILL.md`](SKILL.md) | エージェント向けスキル定義（71ツールの仕様・使用例・キャッシュ・注意事項） |
+| [`SKILL.md`](SKILL.md) | エージェント向けスキル定義（74ツールの仕様・使用例・キャッシュ・注意事項） |
 | [`.claude/rules/`](.claude/rules/) | 開発規約（コーディング・検証ゲート・データ出典） |
 
 ### Hermes Agent
@@ -432,7 +432,7 @@ M31 をアルマ望遠鏡で観測したデータはある？
 
 ## 🛠️ ツール一覧
 
-登録ツールは **71本**。カテゴリ別の内訳:
+登録ツールは **74本**。カテゴリ別の内訳:
 
 | カテゴリ | 本数 | 補足 |
 |:--|--:|:--|
@@ -440,14 +440,14 @@ M31 をアルマ望遠鏡で観測したデータはある？
 | ロケット打ち上げ・逆引き | 4 | 打ち上げ予定（世界・中国・ロシア）と「最初/記録」の逆引き |
 | NASA 日次・宇宙天気 | 4 | APOD・NEO・宇宙天気・HAPI時系列（`heliophysics_timeseries`） |
 | メディア（画像/音声/動画） | 3 | NASA Image & Video Library ほか |
-| 各国宇宙機関・地球観測 | 20 | うち **AWS Earth Search 2本**（`stac_collections` / `stac_search`） |
-| 衛星・軌道 | 6 | TLE・地上軌道・ISS/天宮の現在位置ほか |
+| 各国宇宙機関・地球観測 | 21 | うち **AWS Earth Search 2本**（`stac_collections` / `stac_search`）・**地球自然現象/EPIC 1本**（`earth_events`） |
+| 衛星・軌道 | 7 | TLE・地上軌道・ISS/天宮・SatNOGS 送信機（`satellite_transmitters`）ほか |
 | 天体位置・画像合成 | 7 | 太陽系俯瞰・星空・日食・月齢・カレンダー画像ほか |
-| 観測支援・天文データ | 17 | うち **観測判断シート 1本**（`observing_sheet`）・**天体カタログ 2本**（`object_lookup` / `catalog_search`）・**系外惑星 1本**（`exoplanet_search`）・**重力波 1本**（`gw_events`）・**VO-TAP/過渡天体 2本**（`archive_search` / `transient_alerts`） |
+| 観測支援・天文データ | 18 | うち **観測判断シート 1本**（`observing_sheet`）・**天体カタログ 2本**（`object_lookup` / `catalog_search`）・**系外惑星 1本**（`exoplanet_search`）・**重力波 1本**（`gw_events`）・**VO-TAP/過渡天体 2本**（`archive_search` / `transient_alerts`）・**惑星アーカイブ 1本**（`planetary_archive`） |
 | 気象衛星リアルタイム画像 | 1 | `weather_satellite_now` |
 | 天体異常系 | 3 | 火球・接近・衝突リスク |
 | 学術文献 | 2 | OpenAlex/Crossref・NTRS/J-STAGE/CiNii |
-| **合計** | **71** | 全ツールを実呼び出しで検証済み |
+| **合計** | **74** | 全ツールを実呼び出しで検証済み |
 
 外部APIの障害・レート制限時は、例外ではなく `CallToolResult` のエラーとして返します。
 
@@ -490,6 +490,9 @@ M31 をアルマ望遠鏡で観測したデータはある？
 | `alma_search` | ALMA（アルマ望遠鏡）科学アーカイブの観測データ検索（観測対象・座標・周波数帯・公開/要権限） | ALMA Science Archive (NAOJ, IVOA TAP) | 不要 |
 | `object_lookup` | **天体の素性を SIMBAD から引く**。天体名（**和名可**・Sesame で英語名へ展開）から主名・天体種別・スペクトル型・**年周視差（→ pc / 光年）**・固有運動・視線速度・参考文献数・**等級（U/B/V/R/I/J/H/K）**を返す。`neighbors` で**周辺天体を角距離順**に列挙。⚠️ SIMBAD の ADQL は `ORDER BY DISTANCE()` 非対応のため距離順はサーバー側で計算 | SIMBAD TAP (CDS) | 不要 |
 | `catalog_search` | **観測星表の円錐検索（VizieR）**。2MASS / Gaia DR3・EDR3 / ヒッパルコス / AllWISE / unWISE / Pan-STARRS1 / SDSS DR16・DR12 / NGC を、天体名（和名可）または座標から検索し、**星表の列名・単位そのまま**で返す（生の表名 `II/246/out` も可）。**未知の星表は推測せず候補を提示して停止**。⚠️ 半径は**分**指定（0.1分＝6秒が下限） | VizieR ASU (CDS) | 不要 |
+| `planetary_archive` | 惑星一次アーカイブ・地形 STAC・小天体統合カード横断 | NASA PDS Search API・USGS Astrogeology STAC・IMCCE SsODNet | 不要 |
+| `earth_events` | 地球の自然イベント（火山・山火事・台風）と DSCOVR L1 地球全盤自然光画像 | NASA EONET v3 / EPIC | 不要 |
+| `satellite_transmitters` | 人工衛星の送信機・周波数・変調モード・稼働状態 | SatNOGS DB API | 不要（CC BY-SA 4.0） |
 | `archive_search` | 7 つの主要天文アーカイブを IVOA TAP/ADQL で横断検索（コーン検索・テーブル検索・読み取り専用 ADQL） | Gaia DR3/DR4・HEASARC・IRSA・NED・Euclid Q1・ESASky・ESO | 不要 |
 | `transient_alerts` | ZTF/Rubin 系の過渡天体アラート・ML 分類・個別詳細 | ALeRCE / NOIRLab ANTARES | 不要 |
 | `gw_events` | 重力波観測イベント（LIGO/Virgo/KAGRA）のカタログ一覧・個別詳細・GCN 連携リンク | GWOSC API v2 | 不要（CC BY 4.0） |
@@ -1242,7 +1245,7 @@ KANBAN のワーカーから使うときは、**ワーカーのプロファイ�
 # 1. 構文チェック
 uv run python -m compileall -q src/space_finder_mcp
 
-# 2. 全71ツールを実呼び出し（例外漏れ・structuredContent欠落・タイムアウトを検出。数分）
+# 2. 全74ツールを実呼び出し（例外漏れ・structuredContent欠落・タイムアウトを検出。数分）
 uv run python scripts/check-tools.py
 
 # 3. ネットワーク全断を注入して「例外が外へ漏れないか」を検査
@@ -1288,7 +1291,10 @@ hermes mcp test space-finder-mcp
 src/space_finder_mcp/
 ├── __init__.py          # main() → mcp.run()
 ├── __main__.py          # python -m space_finder_mcp 用の入口
-├── server.py            # FastMCP サーバー定義・71ツール登録
+├── server.py            # FastMCP サーバー定義・74ツール登録
+├── pds_search.py        # planetary_archive（NASA PDS / USGS STAC / IMCCE SsODNet）
+├── nasa_earth.py        # earth_events（NASA EONET v3 / EPIC）
+├── satnogs_db.py        # satellite_transmitters（SatNOGS DB API）
 ├── vo_tap.py            # archive_search（IVOA TAP/ADQL・7 アーカイブ）
 ├── transients.py        # transient_alerts（ALeRCE / ANTARES）
 ├── gwosc.py             # gw_events（GWOSC API v2・重力波）
@@ -1372,7 +1378,7 @@ src/space_finder_mcp/
 space-finder-mcp/
 ├── CLAUDE.md                # Claude Code 用プロジェクトガイド
 ├── AGENTS.md                # Codex など AGENTS.md を読むエージェント向け
-├── SKILL.md                 # エージェント向けスキル定義（71ツール仕様）
+├── SKILL.md                 # エージェント向けスキル定義（74ツール仕様）
 ├── mcp.json                 # MCPクライアント設定の例
 ├── .env.example             # 環境変数の例（NASA_API_KEY は任意）
 ├── .claude/rules/           # 開発規約（coding-conventions / testing-and-verification / data-and-sources）

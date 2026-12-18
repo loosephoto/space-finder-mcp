@@ -68,6 +68,9 @@ from . import gwosc as _gwosc
 from . import hapi_client as _hapi
 from . import vo_tap as _votap
 from . import transients as _transients
+from . import pds_search as _pds
+from . import nasa_earth as _nasa_earth
+from . import satnogs_db as _satnogs_db
 
 # ---- ネイティブ拡張は「起動前に」import しておく（重要） ----
 # numpy / skyfield を**ツール実行時**（イベントループが動き出した後）に import
@@ -329,6 +332,15 @@ _reg(_votap.archive_search)
 
 # ---- 過渡天体アラートブローカー (ALeRCE / ANTARES, 認証不要) ----
 _reg(_transients.transient_alerts)
+
+# ---- 惑星科学一次アーカイブ・地形STAC・小天体統合カード (NASA PDS / USGS / IMCCE SsODNet, 認証不要) ----
+_reg(_pds.planetary_archive)
+
+# ---- NASA EONET v3（地球自然イベント）& EPIC（DSCOVR 地球全盤画像, 認証不要・別ホスト）----
+_reg(_nasa_earth.earth_events)
+
+# ---- SatNOGS DB 衛星送信機・周波数・モード (認証不要・CC BY-SA 4.0) ----
+_reg(_satnogs_db.satellite_transmitters)
 
 
 # ---- 天体異常系 (JPL SSD/CNEOS: 火球・小惑星接近・衝突リスク, 認証不要・APIキー不要) ----
