@@ -66,6 +66,8 @@ from . import qzss as _qzss
 from . import ephemeris as _ephemeris
 from . import gwosc as _gwosc
 from . import hapi_client as _hapi
+from . import vo_tap as _votap
+from . import transients as _transients
 
 # ---- ネイティブ拡張は「起動前に」import しておく（重要） ----
 # numpy / skyfield を**ツール実行時**（イベントループが動き出した後）に import
@@ -321,6 +323,12 @@ _reg(_hapi.heliophysics_timeseries)
 
 # ---- 重力波イベント (GWOSC API v2: LIGO/Virgo/KAGRA, 認証不要・CC BY 4.0) ----
 _reg(_gwosc.gw_events)
+
+# ---- IVOA TAP/ADQL 横断 (Gaia DR3/DR4 / HEASARC / IRSA / NED / Euclid / ESASky / ESO, 認証不要) ----
+_reg(_votap.archive_search)
+
+# ---- 過渡天体アラートブローカー (ALeRCE / ANTARES, 認証不要) ----
+_reg(_transients.transient_alerts)
 
 
 # ---- 天体異常系 (JPL SSD/CNEOS: 火球・小惑星接近・衝突リスク, 認証不要・APIキー不要) ----
