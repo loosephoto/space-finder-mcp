@@ -2,7 +2,7 @@
 """全ツールの回帰検証スクリプト（依存追加なし・標準ライブラリのみ）。
 
 使い方（リポジトリ直下で実行）:
-    uv run python scripts/check-tools.py              # 全74ツールを実呼び出し
+    uv run python scripts/check-tools.py              # 全76ツールを実呼び出し
     uv run python scripts/check-tools.py --offline    # ネットワーク全断を注入して例外漏れを検査
     uv run python scripts/check-tools.py --dead-code  # 未参照定義・未使用importの走査
     uv run python scripts/check-tools.py --only sat_tle,apod
@@ -50,6 +50,7 @@ COORDS = {"latitude": 35.68, "lat": 35.68, "longitude": 139.69, "lon": 139.69,
 # 引数が必須のツールは None を渡すと「引数を指定してください」で終わり、経路が検証されない。
 # ゲート専用の安全な引数をここで与える（存在しない ID を渡す削除は冪等なので副作用なし）。
 GATE_ARGS = {
+    "scholarly_graph": {"source": "ror", "query": "JAXA", "limit": 3},
     "satellite_transmitters": {"norad_cat_id": 25544, "limit": 5},
     "calendar_event_add": {"title": "ゲート検証用の予定", "date": "2026-10-24", "time": "19:30"},
     "calendar_event_remove": {"id": "user:gate-does-not-exist"},

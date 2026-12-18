@@ -1,6 +1,6 @@
 ---
 name: space-finder-mcp
-description: 宇宙・天文・地球観測データを横断検索するMCPサーバー。NASA/ESA/JAXA/ISRO/CSA/INPE/UK/CNSA/CelesTrak/JPL/Wikidata/Open-Meteo と MAST（JWST・ハッブル等の観測アーカイブ）・NASA GCN（過渡天体速報）・JPL CNEOS（火球・小惑星接近・衝突リスク）および学術文献（OpenAlex/Crossref/NTRS/JAXAリポジトリ/J-STAGE/CiNii）および SIMBAD / VizieR（CDS の天体カタログ）・NASA Exoplanet Archive（系外惑星）・みちびき（QZSS の精密軌道）を統合した74ツール。衛星画像・軌道マップ・日食パネル・月齢マップを画像で返し、構造化JSONも同時に提供。
+description: 宇宙・天文・地球観測データを横断検索するMCPサーバー。NASA/ESA/JAXA/ISRO/CSA/INPE/UK/CNSA/CelesTrak/JPL/Wikidata/Open-Meteo と MAST（JWST・ハッブル等の観測アーカイブ）・NASA GCN（過渡天体速報）・JPL CNEOS（火球・小惑星接近・衝突リスク）および学術文献（OpenAlex/Crossref/NTRS/JAXAリポジトリ/J-STAGE/CiNii）および SIMBAD / VizieR（CDS の天体カタログ）・NASA Exoplanet Archive（系外惑星）・みちびき（QZSS の精密軌道）を統合した76ツール。衛星画像・軌道マップ・日食パネル・月齢マップを画像で返し、構造化JSONも同時に提供。
 category: space
 ---
 
@@ -25,7 +25,7 @@ category: space
 - 打ち上げ: Launch Library 2
 - 図法・画像素材: NASA Blue Marble、NASA Trek WMTS（月・火星・水星・タイタン・ベスタ・ケレス）
 
-## ツール一覧（74種）
+## ツール一覧（76種）
 
 | ツール | できること | データ源 | 認証 |
 |:--|:--|:--|:--|
@@ -59,6 +59,8 @@ category: space
 | `astronomy_news` | 最新の天文ニュース・「今週の星空ガイド」を取得（観測/ニュース絞込可）。取得不可時は他ソースへ自動フォールバック | Sky & Telescope / Universe Today / NASA / Phys.org RSS | 不要 |
 | `object_lookup` | 天体名（和名可）から **SIMBAD で素性**（種別・スペクトル型・年周視差・固有運動・等級）と周辺天体を返す | SIMBAD TAP (CDS) | 不要 |
 | `catalog_search` | **VizieR の観測星表**（2MASS / Gaia DR3 / AllWISE / Pan-STARRS1 / SDSS 等）を天体名または座標で円錐検索（列名・単位は星表のまま） | VizieR ASU (CDS) | 不要 |
+| `scholarly_graph` | 引用数・機関ID・研究者ID・天文コード・宇宙生物学・データセット・HAL | OpenCitations/ROR/ORCID/ASCL/OSDR/Dryad/HAL | 不要 |
+| `extra_archives` | GFZ Kp/太陽指数・SDSS DR18・ESA PSA/VESPA | GFZ/SDSS/ESA/Europlanet | 不要 |
 | `planetary_archive` | 惑星一次アーカイブ・地形 STAC・小天体物理量カード | NASA PDS / USGS STAC / IMCCE SsODNet | 不要 |
 | `earth_events` | 地球自然イベント・DSCOVR 地球全盤自然光画像 | NASA EONET v3 / EPIC | 不要 |
 | `satellite_transmitters` | 衛星の送信機・周波数・変調モード | SatNOGS DB API | 不要（CC BY-SA 4.0） |
@@ -246,7 +248,7 @@ uv run space-finder-mcp          # stdio サーバーとして起動
 - 応答の`content`には、インライン画像を描画できないクライアント向けに
   `🖼️ [生成した画像を開く](file:///…)` のリンクが先頭に入ります（回答時はそのまま提示）。
 
-実装メモ（このサーバーを改修する場合）: 全74ツールは `server.py` の `_reg()` で登録し、
+実装メモ（このサーバーを改修する場合）: 全76ツールは `server.py` の `_reg()` で登録し、
 本体は `anyio.to_thread` のワーカースレッドで実行します（元の同期関数は
 `tool.fn.sync_fn` に残るので、検証スクリプトは同期呼び出しのまま使えます）。検査は
 `scripts/check-tools.py --concurrency`（single-flight・スレッド逃がし・混在並列）と
@@ -284,7 +286,7 @@ uv run python scripts/check-tools.py --figures        # 描画系の図の注記
 uv run python scripts/check-tools.py --media-links    # 画像/音声/動画の「リンク先行」を検査
 uv run python scripts/check-tools.py --concurrency    # 並列ツール呼び出し（single-flight・スレッド逃がし）を検査
 uv run python scripts/check-tools.py --stdio          # 実クライアント経路(stdio)で代表ツールが応答するか検査
-uv run python scripts/check-tools.py                  # 全74ツール実呼び出し（数分、exit 1 で失敗）
+uv run python scripts/check-tools.py                  # 全76ツール実呼び出し（数分、exit 1 で失敗）
 ```
 
 **MCPサーバーはホットリロードなし** — `src/` 変更後はクライアント再起動が必要です。
@@ -333,6 +335,7 @@ uv run python scripts/check-tools.py                  # 全74ツール実呼び�
 - リポジトリ: https://github.com/loosephoto/space-finder-mcp
 
 ## 更新履歴
+- v0.70.0 — **学術補助・研究グラフ 7 ソース & 補助アーカイブ 4 ソースを追加（74→76 ツール）**: ①`scholarly_graph`（`scholarly_graph.py`）を追加（OpenCitations Meta v1/Index v2・ROR v2・ORCID v3・ASCL〔7日ディスクキャッシュ〕・NASA OSDR・Dryad v2・HAL）。②`extra_archives`（`extra_archives.py`）を追加（GFZ Potsdam Kp JSON・SDSS DR18 SQL〔SELECT 限定〕・ESA PSA EPN-TAP・Europlanet VESPA EPN-TAP）。すべて認証不要。
 - v0.69.0 — **惑星アーカイブ・地球自然イベント/EPIC・SatNOGS DB 送信機を追加（71→74 ツール）**: ①`planetary_archive`（`pds_search.py`）を追加（NASA PDS Search API・USGS Astrogeology STAC 18 コレクション・IMCCE SsODNet ssoCard）。②`earth_events`（`nasa_earth.py`）を追加（NASA EONET v3・NASA EPIC 地球全盤画像）。③`satellite_transmitters`（`satnogs_db.py`）を追加（SatNOGS DB、NORAD→`sat_id` 解決経由で対象衛星の送信機のみ取得）。すべて認証不要。
 - v0.68.0 — **VO-TAP 7 アーカイブ横断 ＋ 過渡天体ブローカー追加（69→71 ツール）**: ①`archive_search`（`vo_tap.py`）を追加（Gaia DR3/DR4・HEASARC・IRSA・NED・Euclid Q1・ESASky・ESO の CSV/JSON/VOTable 自動判別・SELECT 限定安全検証・Sesame 座標解決）。②`transient_alerts`（`transients.py`）を追加（ALeRCE / NOIRLab ANTARES の最新過渡天体・クラス分類・個別詳細）。
 - v0.67.0 — **重力波（GWOSC API v2）＋ HAPI 共通クライアント追加（67→69 ツール）**: ①`gw_events`（`gwosc.py`）を追加（GWTC-6.0 含む 19 カタログ・492 イベント・検出器絞り込み・個別イベント詳細と GCN Circular/Notice リンク、認証不要・CC BY 4.0）。②`heliophysics_timeseries`（`hapi_client.py`）を追加（京都大学 WDC 地磁気 1,050 件・NOAA NCEI 74 件・ESA VirES Swarm 174 件・NASA CDAS 3,653 件の計 4,951 データセットを HAPI 2.x/3.x パラメータ自動切替で横断、認証不要）。

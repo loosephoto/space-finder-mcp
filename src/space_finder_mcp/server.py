@@ -71,6 +71,8 @@ from . import transients as _transients
 from . import pds_search as _pds
 from . import nasa_earth as _nasa_earth
 from . import satnogs_db as _satnogs_db
+from . import scholarly_graph as _scholarly_graph
+from . import extra_archives as _extra_archives
 
 # ---- ネイティブ拡張は「起動前に」import しておく（重要） ----
 # numpy / skyfield を**ツール実行時**（イベントループが動き出した後）に import
@@ -341,6 +343,12 @@ _reg(_nasa_earth.earth_events)
 
 # ---- SatNOGS DB 衛星送信機・周波数・モード (認証不要・CC BY-SA 4.0) ----
 _reg(_satnogs_db.satellite_transmitters)
+
+# ---- 学術補助・研究グラフ・宇宙生物学・コードレジストリ (7 ソース横断, 認証不要) ----
+_reg(_scholarly_graph.scholarly_graph)
+
+# ---- 補助アーカイブ (GFZ Kp / SDSS DR18 / ESA PSA / Europlanet VESPA, 認証不要) ----
+_reg(_extra_archives.extra_archives)
 
 
 # ---- 天体異常系 (JPL SSD/CNEOS: 火球・小惑星接近・衝突リスク, 認証不要・APIキー不要) ----
