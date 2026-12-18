@@ -73,6 +73,7 @@ from . import nasa_earth as _nasa_earth
 from . import satnogs_db as _satnogs_db
 from . import scholarly_graph as _scholarly_graph
 from . import extra_archives as _extra_archives
+from . import sky_imagery as _sky_imagery
 
 # ---- ネイティブ拡張は「起動前に」import しておく（重要） ----
 # numpy / skyfield を**ツール実行時**（イベントループが動き出した後）に import
@@ -349,6 +350,9 @@ _reg(_scholarly_graph.scholarly_graph)
 
 # ---- 補助アーカイブ (GFZ Kp / SDSS DR18 / ESA PSA / Europlanet VESPA, 認証不要) ----
 _reg(_extra_archives.extra_archives)
+
+# ---- 外部実画像 (CDS HiPS2FITS 全天サーベイ切り出し / Helioviewer v2 太陽画像, 認証不要) ----
+_reg(_sky_imagery.sky_image_fetch)
 
 
 # ---- 天体異常系 (JPL SSD/CNEOS: 火球・小惑星接近・衝突リスク, 認証不要・APIキー不要) ----
