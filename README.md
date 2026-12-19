@@ -133,7 +133,7 @@ Hermes Agent のようなリッチなクライアントは `ImageContent` をそ
 
 ## 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.71.0](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.71.0)）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.71.1](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.71.1)）。
 
 **README では履歴を二重管理しません** — 同じ内容を2か所に書くと必ず片方が古くなるため、変更点はリリース時に GitHub Releases の本文へ書きます（手順は [`CLAUDE.md`](CLAUDE.md) の「リリース手順」）。
 
@@ -403,7 +403,7 @@ M31 をアルマ望遠鏡で観測したデータはある？
 
 | 症状 | 確認・対処 |
 |---|---|
-| MCP クライアントにツールが出てこない・起動しない | `uv` が PATH にあるか、`uv sync` 済みかを確認。クライアント設定の `--directory` は**絶対パス**にし、変更後はクライアントを再起動。`hermes mcp test space-finder-mcp` で 67 ツールが返るか確認 |
+| MCP クライアントにツールが出てこない・起動しない | `uv` が PATH にあるか、`uv sync` 済みかを確認。クライアント設定の `--directory` は**絶対パス**にし、変更後はクライアントを再起動。`hermes mcp test space-finder-mcp` で 77 ツールが返るか確認 |
 | `uv` が見つからない | [uv](https://docs.astral.sh/uv/) をインストールして PATH に追加 |
 | 初回だけ遅い／`ephemeris_unavailable` になる | 天体暦 `de421.bsp`（約 16MB）の初回取得。手動手順・CA 証明書の指定（`SPACE_FINDER_CA_BUNDLE` 等）は「初回起動時の天体暦」を参照 |
 | 図の日本語が □（豆腐）になる | 日本語フォントが無いか見つかっていません。`SPACE_FINDER_FONT` で明示指定するか、OS の日本語フォントを入れて `uv run python scripts/check-tools.py --fonts` で確認 |

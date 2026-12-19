@@ -43,6 +43,9 @@ class VoTapTests(unittest.TestCase):
         c3, r3 = self.V._parse_tap_response(_FakeResp(vot, "text/xml"))
         self.assertEqual((c3, r3), (["name"], [["XMM1"]]))
 
+        c4, r4 = self.V._parse_tap_response(_FakeResp("name | obsid\nM31N | 07640\n", "text/plain"))
+        self.assertEqual((c4, r4), (["name", "obsid"], [["M31N", "07640"]]))
+
     def test_adql_safety_guard(self):
         r = self.V.archive_search(archive="gaia", adql="DROP TABLE gaiadr3.gaia_source")
         self.assertEqual(r.structuredContent["error"], "invalid adql")
@@ -59,6 +62,12 @@ class VoTapTests(unittest.TestCase):
             r = self.V.archive_search(archive="gaia", ra=10.68, dec=41.27, radius_deg=0.05, limit=5)
         self.assertEqual(r.structuredContent["shown"], 1)
         self.assertEqual(r.structuredContent["columns"], ["source_id", "ra", "dec"])
+
+    def test_votable_query_status_error_raises(self):
+        err_vot = '<VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3"><RESOURCE><INFO name="QUERY_STATUS" value="ERROR">Unsupported format: csv</INFO></RESOURCE></VOTABLE>'
+        with mock.patch.object(requests, "get", lambda *a, **k: _FakeResp(err_vot, "text/xml")):
+            r = self.V.archive_search(archive="heasarc", ra=10.68, dec=41.27)
+        self.assertIn("Unsupported format", r.structuredContent["error"])
 
     def test_network_error(self):
         with mock.patch.object(requests, "get", side_effect=requests.ConnectionError("offline")):

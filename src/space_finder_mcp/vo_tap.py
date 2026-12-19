@@ -45,12 +45,13 @@ ARCHIVES = {
         "label": "NASA HEASARC",
         "url": "https://heasarc.gsfc.nasa.gov/xamin/vo/tap/sync",
         "default_table": "xmmmaster",
-        "default_cols": "name,ra,dec,exposure,instrument",
+        "default_cols": "name,obsid,ra,dec,estimated_exposure,time",
         "ra_col": "ra",
         "dec_col": "dec",
-        "format": "csv",
+        "coord_frame": "ICRS",
+        "format": "text",
         "credit": "NASA HEASARC (https://heasarc.gsfc.nasa.gov)",
-        "note": "X線/γ線/CMB（Chandra / XMM / Swift / Fermi / XRISM 等）。応答は VOTable XML の場合あり。",
+        "note": "X線/γ線/CMB（Chandra / XMM / Swift / Fermi 等）。`FORMAT=text`（パイプ区切り）で取得。",
     },
     "irsa": {
         "label": "NASA/IPAC IRSA",
@@ -59,9 +60,10 @@ ARCHIVES = {
         "default_cols": "designation,ra,dec,j_m,h_m,k_m",
         "ra_col": "ra",
         "dec_col": "dec",
+        "coord_frame": "J2000",
         "format": "csv",
         "credit": "NASA/IPAC IRSA (https://irsa.ipac.caltech.edu)",
-        "note": "2MASS / WISE / Spitzer 等の赤外サーベイ。",
+        "note": "2MASS / WISE / Spitzer 等の赤外サーベイ（fp_psc は混雑時に 25〜40 秒かかる場合あり）。",
     },
     "ned": {
         "label": "NASA/IPAC NED",
@@ -70,6 +72,7 @@ ARCHIVES = {
         "default_cols": "*",
         "ra_col": "ra",
         "dec_col": "dec",
+        "coord_frame": "ICRS",
         "format": "csv",
         "credit": "NASA/IPAC Extragalactic Database (https://ned.ipac.caltech.edu)",
         "note": "系外銀河・赤方偏移・多波長カタログ。テーブル名は `table_filter` で確認可。",
@@ -81,6 +84,7 @@ ARCHIVES = {
         "default_cols": "*",
         "ra_col": "right_ascension",
         "dec_col": "declination",
+        "coord_frame": "ICRS",
         "format": "csv",
         "credit": "ESA Euclid Archive (https://eas.esac.esa.int)",
         "note": "Euclid Q1 カタログ（`q1.mer_catalogue` / `q1.phz_catalogue` / `q1.spe_catalogue`）。",
@@ -88,13 +92,14 @@ ARCHIVES = {
     "esasky": {
         "label": "ESA ESASky",
         "url": "https://sky.esa.int/esasky-tap/tap/sync",
-        "default_table": "observations.mv_v_obs_ivoa",
-        "default_cols": "*",
-        "ra_col": "s_ra",
-        "dec_col": "s_dec",
+        "default_table": "observations.mv_cheops_obs_fdw",
+        "default_cols": "targname,ra_deg,dec_deg,obs_id,mag_chps",
+        "ra_col": "ra_deg",
+        "dec_col": "dec_deg",
+        "coord_frame": "ICRS",
         "format": "csv",
         "credit": "ESA ESASky (https://sky.esa.int)",
-        "note": "ESA 宇宙望遠鏡・外部アーカイブ横断 TAP。",
+        "note": "ESA 宇宙望遠鏡・外部アーカイブ横断 TAP（JWST/HST/XMM 等は `table_filter` で確認）。",
     },
     "eso": {
         "label": "ESO Science Archive",
@@ -103,9 +108,10 @@ ARCHIVES = {
         "default_cols": "target_name,instrument_name,s_ra,s_dec,t_exptime,dp_id",
         "ra_col": "s_ra",
         "dec_col": "s_dec",
+        "coord_frame": "ICRS",
         "format": "csv",
         "credit": "ESO Science Archive (https://archive.eso.org)",
-        "note": "VLT/La Silla/Paranal の観測アーカイブ（`ivoa.ObsCore`）。",
+        "note": "VLT/La Silla/Paranal の観測アーカイブ（空間検索が重い場合は adql に `WHERE target_name='M31'` を推奨）。",
     },
 }
 
@@ -126,6 +132,8 @@ def _parse_votable(text: str) -> tuple[list[str], list[list]]:
     rows: list[list] = []
     for el in root.iter():
         nm = _strip_xml_ns(el.tag)
+        if nm == "INFO" and el.attrib.get("name") == "QUERY_STATUS" and el.attrib.get("value", "").upper() == "ERROR":
+            raise ValueError((el.text or "TAP QUERY_STATUS=ERROR").strip())
         if nm == "FIELD" and not rows:
             cols.append(el.attrib.get("name") or el.attrib.get("ID") or f"col{len(cols)}")
         elif nm == "TR":
@@ -154,6 +162,9 @@ def _parse_tap_response(resp) -> tuple[list[str], list[list]]:
             return _parse_votable(text)
         except ET.ParseError:
             return [], []
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if lines and "|" in lines[0] and "," not in lines[0]:
+        return [c.strip() for c in lines[0].split("|")], [[c.strip() for c in ln.split("|")] for ln in lines[1:]]
     reader = csv.reader(io.StringIO(text))
     all_rows = list(reader)
     if not all_rows:
@@ -241,7 +252,7 @@ def archive_search(
     if tf or (not adql and not target and ra is None and dec is None):
         try:
             cols, rows = _list_tables(akey, tf or None, lim)
-        except requests.RequestException as e:
+        except (requests.RequestException, ValueError) as e:
             return CallToolResult(
                 content=[TextContent(type="text", text=f"{arc['label']} のテーブル一覧取得に失敗しました: {error_brief(e)}")],
                 structuredContent={"error": str(e), "archive": akey, "source": arc["url"]},
@@ -315,9 +326,10 @@ def archive_search(
             )
         cols_expr = arc["default_cols"] if tbl == arc["default_table"] else "*"
         rc, dc = arc["ra_col"], arc["dec_col"]
+        frame = arc.get("coord_frame", "ICRS")
         query_str = (
             f"SELECT TOP {lim} {cols_expr} FROM {tbl} "
-            f"WHERE CONTAINS(POINT('ICRS',{rc},{dc}),CIRCLE('ICRS',{ra_v:.6f},{dec_v:.6f},{rad:.6f}))=1"
+            f"WHERE CONTAINS(POINT('{frame}',{rc},{dc}),CIRCLE('{frame}',{ra_v:.6f},{dec_v:.6f},{rad:.6f}))=1"
         )
 
     # ---- 実行 ----
@@ -326,11 +338,11 @@ def archive_search(
             arc["url"],
             params={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": arc["format"], "QUERY": query_str},
             headers=UA,
-            timeout=(10, 30),
+            timeout=(10, 45),
         )
         r.raise_for_status()
         cols, rows = _parse_tap_response(r)
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         return CallToolResult(
             content=[TextContent(type="text", text=f"{arc['label']} TAP クエリに失敗しました: {error_brief(e)}")],
             structuredContent={"error": str(e), "archive": akey, "query": query_str, "source": arc["url"]},
