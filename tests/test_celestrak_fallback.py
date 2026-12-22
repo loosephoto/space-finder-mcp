@@ -184,7 +184,7 @@ class CelestrakFallbackTests(unittest.TestCase):
         sc = res.structuredContent
         self.assertEqual(sc["source"], "tle.ivanstanojevic.me")
         self.assertEqual(sc["results"][0]["object_name"], "HINODE (SOLAR-B)")
-        self.assertEqual(sc["results"][0]["inclination_deg"], "98.0550")
+        self.assertEqual(sc["results"][0]["inclination_deg"], 98.055)  # 数値型（一次経路とそろえた）
         self.assertIn(TLE1, sc["results"][0]["tle"])
         text = res.content[0].text
         self.assertIn("代替源", text)

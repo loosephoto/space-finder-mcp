@@ -227,7 +227,7 @@ def _normalize_rll_row(item: dict) -> dict:
     has_t0 = bool(item.get("t0"))
     raw_window = item.get("t0") or item.get("win_open") or item.get("date_str") or ""
     window = _normalize_iso_utc(raw_window)
-    status_name = "Scheduled" if has_t0 else "To Be Determined"
+    status_name = "Scheduled" if has_t0 else ("Day" if window else "To Be Determined")
     pad = item.get("pad") if isinstance(item.get("pad"), dict) else {}
     loc = pad.get("location") if isinstance(pad.get("location"), dict) else {}
     pad_name = loc.get("name") or pad.get("name") or "?"
@@ -240,7 +240,7 @@ def _normalize_rll_row(item: dict) -> dict:
         "id": str(rid),
         "name": name,
         "window_start": window,
-        "net_precision": {"name": "Minute" if has_t0 else "Month"},
+        "net_precision": {"name": "Minute" if has_t0 else ("Day" if window else "Month")},
         "status": {"name": status_name},
         "pad": {
             "location": {"name": site, "country": {"name": country}},
@@ -680,6 +680,12 @@ def _wrap_cache_clear(fn):
 _wrap_cache_clear(upcoming_launches)
 _wrap_cache_clear(china_launches)
 _wrap_cache_clear(russia_launches)
+# __wrapped__ を注釈なし lambda に差し替えると FastMCP の入力 schema が string に化ける
+# （inspect.signature が注釈なしを Any＋string として扱う。実測 2026-12-22 で確定）。
+# ラッパーと元関数で注釈をそろえて integer を保つ。
 upcoming_launches.__wrapped__ = lambda limit=5: _upcoming_launches_impl(limit=limit, use_cache=False)
+upcoming_launches.__wrapped__.__annotations__ = {"limit": int}
 china_launches.__wrapped__ = lambda limit=8, status=None: _china_launches_impl(limit=limit, status=status, use_cache=False)
+china_launches.__wrapped__.__annotations__ = {"limit": int, "status": Optional[str]}
 russia_launches.__wrapped__ = lambda limit=8, status=None: _russia_launches_impl(limit=limit, status=status, use_cache=False)
+russia_launches.__wrapped__.__annotations__ = {"limit": int, "status": Optional[str]}

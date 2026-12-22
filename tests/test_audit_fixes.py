@@ -2139,6 +2139,49 @@ class DrawingContractTests(unittest.TestCase):
         self.assertTrue(any(px[x, 200] != (0, 0, 0) for x in range(920, 1124)))
 
 
+class ToolSchemaTypeTests(unittest.TestCase):
+    """公開ツールの入力 schema の数値型が string に化けない（実測 2026-12-22 で原因確定）。
+
+    原因: `ttl_cache` ラッパーの `__wrapped__` を注釈なし lambda に差し替えると
+    FastMCP の `inspect.signature(..., eval_str=True)` が注釈なしパラメータを
+    `Any`＋`{"type": "string"}` として扱う。weather_satellite_now は注釈自体が無かった。
+    """
+
+    def test_launch_and_weather_schemas_are_numeric(self):
+        import asyncio
+        from space_finder_mcp import server
+        tools = asyncio.run(server.mcp.list_tools())
+        by_name = {t.name: t.inputSchema.get("properties", {}) for t in tools}
+        for tool, param in (("upcoming_launches", "limit"), ("china_launches", "limit"),
+                            ("russia_launches", "limit"), ("weather_satellite_now", "size")):
+            self.assertEqual(by_name[tool][param].get("type"), "integer", (tool, param, by_name[tool].get(param)))
+        self.assertEqual(by_name["weather_satellite_now"]["satellite"].get("type"), "string")
+
+    def test_moon_phase_out_of_range_is_ephemeris_range(self):
+        from space_finder_mcp import moon_phase as mp
+        for d in ("1899-01", "2100-01", "1800-01"):
+            r = mp.moon_phase_map(date=d, place="東京")
+            self.assertEqual((r.structuredContent or {}).get("error"), "ephemeris_range", d)
+
+    def test_sat_tle_fallback_types_are_numeric(self):
+        from space_finder_mcp import celestrak as ce
+        rec = ce._record_from_tle(
+            "ISS (ZARYA)",
+            "1 25544U 98067A   26123.51782528  .00016717  00000+0  10270-3 0  9005",
+            "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537")
+        self.assertIsInstance(rec["norad_id"], int)
+        self.assertIsInstance(rec["inclination_deg"], float)
+        self.assertIsInstance(rec["eccentricity"], float)
+        self.assertIsInstance(rec["mean_motion_rev_day"], float)
+
+    def test_rll_window_precision_is_day_not_month(self):
+        from space_finder_mcp import launch
+        row = launch._normalize_rll_row({"id": "1", "name": "X", "win_open": "2026-12-23T01:45Z"})
+        self.assertEqual(row["net_precision"]["name"], "Day")
+        row2 = launch._normalize_rll_row({"id": "2", "name": "X", "t0": "2026-12-23T01:45Z"})
+        self.assertEqual(row2["net_precision"]["name"], "Minute")
+
+
 def _de421_available():
     return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
                                       "Temp", "skyfield_data", "de421.bsp"))

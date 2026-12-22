@@ -1738,7 +1738,7 @@ def planetary_orbiter_track(body: str = "moon", orbiter: str = "lro",
             titan, vesta, ceres, io, europa, ganymede, callisto の10天体
             （Trek にタイルが無い天体は1枚の全球画像をベースマップに使う）。
             地点が登録されていない天体（ガス惑星・小天体）は sites="map" で全球図を返す。
-        orbiter: 機体名。周回機（月: lro, gateway／火星: mro, odyssey）／接近通過する探査機
+        orbiter: 機体名。周回機（月: lro／火星: mro, odyssey。gateway は本ツールでは取得不可のため列挙しない）／接近通過する探査機
             （ミッション名: "europa clipper"/"juice"/"bepicolombo"/"hera"/"psyche"/"lucy"/
             "new horizons"/"はやぶさ2"/"juno"/"parker solar probe"/"solar orbiter"/"mmx"）／
             JPL Horizons の負の天体ID（例 "-74"）。和名・別名も可（"かぐや"/"エウロパ・クリッパー" 等）。

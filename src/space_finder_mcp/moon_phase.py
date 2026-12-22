@@ -550,6 +550,20 @@ def _moon_phase_map_impl(date, place, lat, lon, layout, days):
                                  text="date の形式が不正です（例: 2026-09 / 2026年9月16日）")],
             structuredContent={"error": "bad date", "date": str(date)},
         )
+    # 天体暦（DE421）の収録期間外は「moon phase map failed」でなく ephemeris_range に揃える
+    # （実測 2026-12-22: detail に「ephemeris segment only covers dates …」が入る汎用コードだった）。
+    _y0, _m0, _d0 = (parsed or (None, None, None))
+    if _y0 is not None:
+        from .ground_view import EPH_MAX_UTC, EPH_MIN_UTC, ephemeris_range_error
+        _parts = (_y0, _m0 or 1, _d0 or 1, 12, 0, 0)
+        _rng = ephemeris_range_error(_parts)
+        if _rng:
+            return CallToolResult(
+                content=[TextContent(type="text", text=_rng)],
+                structuredContent={"error": "ephemeris_range", "date": str(date),
+                                   "supported": [EPH_MIN_UTC.strftime("%Y-%m-%d"),
+                                                 EPH_MAX_UTC.strftime("%Y-%m-%d")]},
+            )
     loader, eph = _load()
     ts = loader.timescale()
     now_utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)

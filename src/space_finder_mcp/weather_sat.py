@@ -310,13 +310,13 @@ def compose_panel(disk, observed_iso, band_name, band_note, lat=None, lon=None,
     return im, verify
 
 
-def weather_satellite_now(satellite="himawari9", band="visible", size=550,
+def weather_satellite_now(satellite: str = "himawari9", band: str = "visible", size: int = 550,
                           lat=None, lon=None, place=None):
     """世界の気象観測衛星のリアルタイム実画像を返す（認証不要）。
 
     例:「ひまわり9号の最新画像」「気象衛星の今の雲画像」「ひまわりの赤外線画像」
     この関数はひまわり9号（気象庁 MSC のリアルタイム画像。601×601 JPEG・10分間隔）を
-    担当する。ほかの 18 機は `weather_satellite_now_extended`（公開ツール
+    担当する。ほかの 11 機は `weather_satellite_now_extended`（公開ツール
     `weather_satellite_now` の実体）が配信元ごとに取得する。**夜の観測可否を判断する図**では
     可視光は真っ暗なので `band="infrared"`（または `"night_rgb"`）を使う。
 
@@ -507,14 +507,14 @@ def _ext_fetch(s,size):
    if x:return x[0],x[1],None,"CPR reflectivity swath","JAXA/EORC QuickLook"
   raise ValueError("EarthCARE QuickLookなし")
  raise ValueError("拡張プロバイダ未実装")
-def weather_satellite_now_extended(satellite="himawari9",band="visible",size=550,lat=None,lon=None,place=None):
+def weather_satellite_now_extended(satellite: str ="himawari9",band: str ="visible",size: int =550,lat=None,lon=None,place=None):
  """世界の気象観測衛星のリアルタイム実画像を返す（認証不要）。
 
     例:「ひまわり9号の最新画像」「気象衛星の今の雲画像」「ひまわりの赤外線画像」
     ひまわり9号は気象庁 MSC のフルディスク（全帯域・地点マーカー付きパネル）から、
-    それ以外の 18 機（GOES-18/19・Meteosat・FY・GK-2A・INSAT・NOAA-20/-21・SNPP・
-    Metop-B/C・FY-3D・EarthCARE 等）は EUMETSAT WMS / NOAA STAR / CMA-NSMC / KMA /
-    IMD / NASA GIBS / JAXA EORC の公開画像から取得します。
+    それ以外の 11 機（GOES-18/19・NOAA-20/-21・SNPP・Metop-B/C・FY-3D/F・FY-4B・
+    EarthCARE）は EUMETSAT WMS / NOAA STAR / CMA-NSMC / NASA GIBS / JAXA EORC の
+    公開画像から取得します（Meteosat / GK-2A / INSAT / FY-2G 等は未実装で、理由コードを返します）。
 
     戻り: structuredContent に JSON（衛星・帯域・鮮度・画像URL・保存パス）、content に
     表示用テキスト＋インライン画像。取得できない衛星は理由コード

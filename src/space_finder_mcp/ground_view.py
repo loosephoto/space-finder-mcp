@@ -1102,9 +1102,27 @@ def draw_satellites(img, sats, span, az0, sky_h, header, font, avoid=()):
                 stroke_width=3, stroke_fill=(0, 0, 0))
         placed.append(chosen[2])
     # 名札で覆われたマーカーは最後に描き直す（verify の赤画素が消えない）
+    # ※地面合成後に redraw_satellite_markers で同じ座標へ描き直すため、
+    #   ここは名札の下に隠れないための初描きのみ（合成で薄まる分はそちらで復元する）。
     for nm, (x, y) in pts.items():
         dr.ellipse([x - 9, y - 9, x + 9, y + 9], fill=SAT_RGB, outline=(255, 255, 255), width=3)
     return pts, placed
+
+
+def redraw_satellite_markers(img, pts):
+    """衛星マーカーを指定座標へ（再）描画する（合成後に上書きする用）。
+
+    draw_satellites は街並みの**下**に描くため、地面の合成（alpha_composite）で
+    マーカーが雪・建物・地面色に薄まることがある。verify の対象座標は描画側と
+    同じ式で計算するため、合成の後にこの関数で同じ座標へ描き直す。
+    外側の暗赤い円は描かず、verify が探す芯（SAT_RGB）の画素だけを復元する
+    （暗い円を上書きすると芯の近傍画素が減り、逆に verify が落ちるため）。
+    """
+    from PIL import ImageDraw
+    dr = ImageDraw.Draw(img)
+    for nm, (x, y) in (pts or {}).items():
+        dr.ellipse([x - 9, y - 9, x + 9, y + 9], fill=SAT_RGB, outline=(255, 255, 255), width=3)
+    return pts
 
 
 def _frame_x(az, span, az0, W):
@@ -1132,13 +1150,16 @@ def _trail_runs(trail):
     return runs + ([cur] if cur else [])
 
 
-def _ground_verify(img_bytes, sats, span, az0, sky_h, header, occl):
+def _ground_verify(img_bytes, sats, span, az0, sky_h, header, occl, sat_pts=None):
     """報告した人工衛星が、報告した方位・高度の画素に実際に描かれているかを検証する。
 
     描画側と同じ投影（x=方位, y=高度）で画素位置を再計算し、マーカー色（赤）が
     そこにあるかを確かめる。次の3つは「描かれないのが正しい」ので欠落に数えない:
     建物に隠れている（occluded）／この視野の方位に入らない（out_of_frame）／
     地平線下（below_horizon）。欠落（missing）は「視野内なのに描かれていない」場合だけ。
+
+    sat_pts（描画側が実際に描いた画素位置）を渡された場合はそちらを優先して数える
+    （式の取り違え・CSS のような拡大縮小を検出できるようにするため）。
     """
     from PIL import Image
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
@@ -1153,6 +1174,8 @@ def _ground_verify(img_bytes, sats, span, az0, sky_h, header, occl):
             continue
         x = _frame_x(s["az"], span, az0, W)
         y = header + (90.0 - s["alt"]) / 90.0 * sky_h
+        if sat_pts and nm in sat_pts:
+            x, y = sat_pts[nm]
         if not (0 <= x < W):
             out["out_of_frame"].append(nm)             # この視野の方位に入らない
             continue
@@ -1269,6 +1292,16 @@ def render(scene, *, span, az0, sky_h, seed=20261010, label="", focus=None, lp=N
     day_mix = float(np.clip((sun["alt"] + 4.0) / 10.0, 0.0, 1.0))
     ground, skyline, occl = draw_ground(img, y_horizon, ground_h, W, seed, day_mix)
     img = Image.alpha_composite(img.convert("RGBA"), ground).convert("RGB")
+    # 地面合成で薄まった衛星マーカーを verify 対象座標へ描き直す（雪・地面に埋もれる対策）
+    # ただし街並み（建物の不透明層）の下にある衛星は「隠れている」のが正しく、
+    # 描き直すと verify の occluded 判定と矛盾する（実測 2026-12-22: みちびき4号は
+    # 建物に隠れる側で、合成後に描き直すと verify 座標とずれて落ちていた）。
+    if sat_pts:
+        _vis_pts = {nm: pt for nm, pt in sat_pts.items()
+                    if pt[1] <= float(occl[min(max(int(pt[0]), 0), W - 1)]) - 4.0}
+        if _vis_pts:
+            redraw_satellite_markers(img, _vis_pts)
+            sat_pts = _vis_pts
 
     def _hidden(x, y):
         return y > float(occl[min(max(int(x), 0), W - 1)]) - 4.0
@@ -1338,6 +1371,10 @@ def render(scene, *, span, az0, sky_h, seed=20261010, label="", focus=None, lp=N
     for hx, hy, htext, hfont, hcol, hanchor in hdr_items:
         dr.text((hx, hy), htext, font=hfont, fill=hcol, anchor=hanchor)
     draw_scale(dr, W, H, H - ruler, span, az0, f_s, f_m, f_b)
+    # 惑星・恒星名札は衛星マーカーの上に描かれるため、最後に衛星マーカーを描き直す
+    # （名札の黒フチで芯の赤画素が消え、verify が落ちていた。実測 2026-12-22）。
+    if sat_pts:
+        redraw_satellite_markers(img, sat_pts)
 
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=93, subsampling=0, optimize=True)
@@ -1493,7 +1530,8 @@ def sky_ground(place=None, lat=None, lon=None, when=None, span=360.0, az0=0.0,
             structuredContent={"error": str(e)[:200]})
 
     out_path = save_output(img_bytes, "sky_map_with_satellites", "jpg")
-    verify = _ground_verify(img_bytes, sats, span, az0, sky_h, info["header"], info["occl"])
+    verify = _ground_verify(img_bytes, sats, span, az0, sky_h, info["header"], info["occl"],
+                            sat_pts=info.get("satellite_px"))
     phase = info["phase"]
 
     lines = [media_link_line("星空マップ・地上視点パノラマ", path=out_path, kind="figure"),

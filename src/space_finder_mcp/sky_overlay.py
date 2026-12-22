@@ -22,7 +22,6 @@ import os
 import requests
 
 from .cache import local_appdata
-from .cache import local_appdata
 from .celestrak import CELESTRAK_SOURCE, fetch_tle_ex
 
 _DATA_DIR = os.path.join(local_appdata(), "Temp", "skyfield_data")

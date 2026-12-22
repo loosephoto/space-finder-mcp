@@ -548,10 +548,25 @@ def _fallback_note(host: str, reason: str = "unavailable") -> str:
 
 
 def _record_from_tle(name: str, line1: str, line2: str) -> dict:
-    """TLE 2行から sat_tle のレコード（CelesTrak 経路と同じ形）を組み立てる。"""
+    """TLE 2行から sat_tle のレコード（CelesTrak 経路と同じ形）を組み立てる。
+
+    数値項目は一次経路（CelesTrak JSON）と同じ数値型へ寄せる（代替経路だけ文字列が
+    混ざると structuredContent の型が経路で変わる。実測 2026-12-22）。
+    """
     rec = tle_elements(line1, line2)
     rec["object_name"] = name or rec.get("object_name")
     rec["tle"] = "{}\n{}".format(line1, line2)
+    for _k in ("norad_id", "inclination_deg", "ra_of_asc_node_deg", "eccentricity",
+               "arg_perigee_deg", "mean_anomaly_deg", "mean_motion_rev_day"):
+        try:
+            rec[_k] = float(rec[_k]) if rec.get(_k) is not None else None
+        except (TypeError, ValueError):
+            pass
+    if rec.get("norad_id") is not None:
+        try:
+            rec["norad_id"] = int(rec["norad_id"])
+        except (TypeError, ValueError):
+            pass
     return rec
 
 
