@@ -2011,6 +2011,84 @@ class JaxaPartialFailureTests(unittest.TestCase):
             jaxa.jaxa_datasets.cache_clear()
 
 
+class EclipseMaxFrameAndTzTests(unittest.TestCase):
+    """max_magnitude は最大食分フレームを選ぶ／_tz_label は IANA 名で KST 等になる。
+
+    実測 2026-12-22: 中央固定では合成フレーム最大 0.70 に対し中央 0.35 を選び、
+    verify が落ちていた。UTC+9 のソウルは JST でなく KST。
+    """
+
+    def test_pick_max_frame_selects_max_magnitude(self):
+        from space_finder_mcp import solar_eclipse as se
+        frames = [{"mag": m} for m in (0.05, 0.12, 0.22, 0.35, 0.55, 0.70, 0.40)]
+        self.assertEqual(se._pick_max_frame(frames)["mag"], 0.70)
+        self.assertIsNone(se._pick_max_frame([]))
+
+    def test_tz_label_uses_iana_name(self):
+        from space_finder_mcp import solar_eclipse as se
+        self.assertEqual(se._tz_label(9.0, se._tz_abbrev("Asia/Seoul")), "KST")
+        self.assertEqual(se._tz_label(9.0, se._tz_abbrev("Asia/Tokyo")), "JST")
+        self.assertEqual(se._tz_label(9.0, None), "JST")
+
+    def test_local_tz_reprobes_after_approx_cache(self):
+        from space_finder_mcp import solar_eclipse as se
+        lat, lon = 35.68, 139.69
+        key = (round(lat, 1), round(lon, 1))
+        cache = se._local_tz.__dict__.setdefault("_c", {})
+        names = se._local_tz.__dict__.setdefault("_names", {})
+        old_c, old_n = cache.get(key), names.get(key, "__absent__")
+        cache[key] = 9.0; names[key] = None
+        try:
+            # プローブ失敗の代替（名前なし＋概算）が残っていても再プローブして名前が付く
+            off = se._local_tz(lat, lon)
+            self.assertEqual(off, 9.0)
+            self.assertTrue(se._has_tz_zone(lat, lon))
+        finally:
+            if old_c is None: cache.pop(key, None)
+            else: cache[key] = old_c
+            if old_n == "__absent__": names.pop(key, None)
+            else: names[key] = old_n
+
+
+class CdsHtml200Tests(unittest.TestCase):
+    """SIMBAD TAP の HTTP 200 非 JSON 本文を「天体なし」と誤分類しない。"""
+
+    class _Resp:
+        def __init__(self, text):
+            self.text = text
+            self.status_code = 200
+            self.headers = {"Content-Type": "text/html"}
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            raise ValueError("not json")
+
+    def test_html200_is_error_not_empty(self):
+        from space_finder_mcp import cds
+        orig = requests.get
+        requests.get = lambda *a, **k: self._Resp("<html>error</html>")
+        try:
+            cols, rows, err = cds._sim_query("SELECT main_id FROM basic")
+        finally:
+            requests.get = orig
+        self.assertIsNotNone(err)
+        self.assertIn("解析できませんでした", err)
+
+
+class CadcInjectionTests(unittest.TestCase):
+    """ra/dec/radius は数値検証し、telescope はクォートを除去して注入を防ぐ。"""
+
+    def test_non_numeric_coords_rejected_before_query(self):
+        from space_finder_mcp import cadc
+        for kw in (dict(ra="0,0,1", dec=0), dict(ra="abc", dec=0),
+                   dict(ra=10.68, dec="x"), dict(ra=10.68, dec=99),
+                   dict(ra=10.68, dec=41.27, radius="0.5) OR 1=1 --")):
+            r = cadc.cadc_observations(**kw)
+            self.assertIn("invalid", str((r.structuredContent or {}).get("error")), kw)
+
+
 def _de421_available():
     return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
                                       "Temp", "skyfield_data", "de421.bsp"))

@@ -126,10 +126,21 @@ def _strip_xml_ns(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
+def _votable_has_binary(root) -> bool:
+    """VOTable に BINARY/STREAM データがあるか（未対応形式の検出）。"""
+    for el in root.iter():
+        if _strip_xml_ns(el.tag) in ("BINARY", "STREAM"):
+            return True
+    return False
+
+
 def _parse_votable(text: str) -> tuple[list[str], list[list]]:
-    root = ET.fromstring(text.encode("utf-8") if isinstance(text, str) else text)
+    raw = text.encode("utf-8") if isinstance(text, str) else text
+    root = ET.fromstring(raw)
     cols: list[str] = []
     rows: list[list] = []
+    if _votable_has_binary(root):
+        raise ValueError("VOTable の BINARY/STREAM 形式には未対応です（TABLEDATA 形式で再取得してください）")
     for el in root.iter():
         nm = _strip_xml_ns(el.tag)
         if nm == "INFO" and el.attrib.get("name") == "QUERY_STATUS" and el.attrib.get("value", "").upper() == "ERROR":
@@ -162,6 +173,8 @@ def _parse_tap_response(resp) -> tuple[list[str], list[list]]:
             return _parse_votable(text)
         except ET.ParseError:
             return [], []
+        except ValueError:
+            raise
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if lines and "|" in lines[0] and "," not in lines[0]:
         return [c.strip() for c in lines[0].split("|")], [[c.strip() for c in ln.split("|")] for ln in lines[1:]]

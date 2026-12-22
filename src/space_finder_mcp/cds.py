@@ -121,6 +121,10 @@ def _sim_query(adql: str) -> tuple:
         payload = json_object(r)
     except ValueError:
         return None, None, "SIMBAD TAP の応答が JSON ではありません"
+    if not payload:
+        # HTTP 200 でも HTML / null が返ると json_object は {} に落とす（例外にはならない）。
+        # 分岐が死んでいたため「天体なし」と誤分類していた（実測 2026-12-22）。
+        return None, None, "SIMBAD TAP の応答を解析できませんでした（{} bytes）".format(len(getattr(r, "text", "") or ""))
     cols = [c.get("name") for c in (payload.get("metadata") or [])]
     rows = payload.get("data") or []
     return cols, [dict(zip(cols, row)) for row in rows if isinstance(row, list)], None

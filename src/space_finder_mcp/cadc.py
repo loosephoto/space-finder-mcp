@@ -15,7 +15,7 @@ import requests
 from mcp.types import CallToolResult, TextContent
 
 from .cache import TTL_FORECAST, ttl_cache, is_empty_result, is_error_result
-from .input_utils import as_int, error_brief
+from .input_utils import as_float, as_int, error_brief
 from .name_common import ResolverUnavailable, resolve_object
 
 TAP = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/argus/sync"
@@ -130,10 +130,32 @@ def cadc_observations(object_name: Optional[str] = None,
             structuredContent={"error": "location required"},
         )
 
+    # 数値は数値として検証する（文字列がそのまま ADQL に連結されると検索条件を改変できる）。
+    ra_f = as_float(ra, None)
+    dec_f = as_float(dec, None)
+    radius_f = as_float(radius, None) if radius is not None else 0.5
+    if ra is not None and (ra_f is None or not (-360.0 <= ra_f <= 360.0)):
+        return CallToolResult(
+            content=[TextContent(type="text", text="ra は数値（度、-360〜360）で指定してください。")],
+            structuredContent={"error": "invalid ra", "ra": str(ra)})
+    if dec is not None and (dec_f is None or not (-90.0 <= dec_f <= 90.0)):
+        return CallToolResult(
+            content=[TextContent(type="text", text="dec は数値（度、-90〜90）で指定してください。")],
+            structuredContent={"error": "invalid dec", "dec": str(dec)})
+    if radius_f is None or not (0.0 < radius_f <= 30.0):
+        return CallToolResult(
+            content=[TextContent(type="text", text="radius は数値（度、0 より大きく 30 以下）で指定してください。")],
+            structuredContent={"error": "invalid radius", "radius": str(radius)})
+    if ra_f is not None:
+        ra = ra_f
+    if dec_f is not None:
+        dec = dec_f
+    radius = float(radius_f)
     # ADQL クエリ構築（位置列は caom2.Plane にあるため JOIN が必要）
     tel_cond = ""
     if telescope:
-        tel_cond = f" AND UPPER(o.telescope_name) LIKE '%{str(telescope).upper()}%'"
+        _tel = str(telescope).replace("'", "").replace("%", "").replace("_", "")
+        tel_cond = f" AND UPPER(o.telescope_name) LIKE '%{_tel.upper()}%'"
 
     query = (
         f"SELECT TOP {limit} o.obsID, o.observationID, o.telescope_name, "

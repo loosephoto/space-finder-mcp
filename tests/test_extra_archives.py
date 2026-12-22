@@ -37,6 +37,18 @@ class ExtraArchivesTests(unittest.TestCase):
         self.assertEqual(r.structuredContent["total"], 2)
         self.assertIn("0.333", r.content[0].text)
 
+    def test_gfz_default_window_is_recent(self):
+        """既定窓が固定日でなく直近 2 日になること（実測 2026-12-22: 2026-12-01 固定だった）。"""
+        import datetime as _dt
+        now = _dt.datetime.now(_dt.timezone.utc)
+        st, en = self.E._gfz_default_window()
+        self.assertEqual(en[:10], now.strftime("%Y-%m-%d"))
+        self.assertEqual(st[:10], (now - _dt.timedelta(days=2)).strftime("%Y-%m-%d"))
+        payload = {"datetime": [en], "Kp": [1.5]}
+        with mock.patch.object(requests, "get", lambda *a, **k: _FakeResp(payload)):
+            r = self.E.extra_archives(source="gfz_kp", limit=1)
+        self.assertEqual(r.structuredContent["total"], 1)
+
     def test_sdss_and_sql_guard(self):
         bad = self.E.extra_archives(source="sdss", query="DROP TABLE PhotoObj")
         self.assertEqual(bad.structuredContent["error"], "invalid sql")

@@ -177,6 +177,15 @@ def _has_tz_zone(lat, lon) -> bool:
     return _tz_zone(name) is not None
 
 
+def _pick_max_frame(frames):
+    """食分が最大のフレームを選ぶ（可視区間の中央を選んでいた旧実装の置換）。
+
+    可視区間が日の出・日没で切れると中央フレームは最大食分とずれる
+    （実測 2026-12-22: 合成フレームで最大 0.70 に対し中央は 0.35）。
+    """
+    return max(frames or [None], key=lambda f: (float(f.get("mag", 0.0) or 0.0) if isinstance(f, dict) else -1.0))
+
+
 def _local_tz(lat, lon, when=None):
     """観測地の UTC オフセット（時間・DST 込み）を返す。
 
@@ -189,7 +198,9 @@ def _local_tz(lat, lon, when=None):
     key = (round(lat, 1), round(lon, 1))
     cache = _local_tz.__dict__.setdefault("_c", {})
     names = _local_tz.__dict__.setdefault("_names", {})
-    if key not in cache:
+    if key not in cache or names.get(key) is None:
+        # 前回プローブに失敗して「名前なし＋概算」が残っている場合は再プローブする
+        # （旧実装は概算キャッシュを固定化し、復旧後も再試行しなかった。実測 2026-12-22）。
         name = _tz_names_disk().get(_tz_key(*key))
         zone = _tz_zone(name)
         off = _zone_offset(zone, datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
@@ -231,7 +242,23 @@ def _local_tz_offline(lat, lon, when=None):
     return cache.get(key, float(round(lon / 15.0)))
 
 
-def _tz_label(off):
+def _tz_abbrev(iana_name):
+    """IANA 名から略称（Asia/Tokyo → JST、Asia/Seoul → KST 等）を引く。取れなければ None。"""
+    if not iana_name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as _dt
+        z = ZoneInfo(str(iana_name))
+        return _dt.datetime.now(z).strftime("%Z") or None
+    except Exception:
+        return None
+
+
+def _tz_label(off, name=None):
+    # UTC+9 は全て JST ではなく、IANA 名があればそちら（例 Asia/Seoul → KST）。
+    if name:
+        return str(name)
     return "JST" if abs(off - 9.0) < 0.01 else "UTC{:+g}".format(off)
 
 
@@ -464,7 +491,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
     # タイムゾーン: 観測地のオフセット。日付が決まったらその日の値で引き直す
     # （DST のある地域で「今日の値」を別季節の日食に使わない）
     tz = _local_tz(ll[0], ll[1])
-    tz_label = _tz_label(tz)
+    _tzn = _local_tz.__dict__.get("_names", {}).get((round(ll[0], 1), round(ll[1], 1)))
+    tz_label = _tz_label(tz, _tz_abbrev(_tzn) if _tzn else None)
 
     dates = []
     date_str = ""
@@ -492,7 +520,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
         date_str = "{}年{}月{}日".format(*dates[0])
         date_disp = date_str
         tz = _local_tz(ll[0], ll[1], when=datetime.datetime(dates[0][0], dates[0][1], dates[0][2], 12))
-        tz_label = _tz_label(tz)
+        _tzn2 = _local_tz.__dict__.get("_names", {}).get((round(ll[0], 1), round(ll[1], 1)))
+        tz_label = _tz_label(tz, _tz_abbrev(_tzn2) if _tzn2 else None)
     else:
         # 次の日食を自動検索（新月近傍のみ調べて高速化。約23秒かかるため
         # 緯度経度を丸めたキーで1日キャッシュし、戻り値は後段で書き換えるので deepcopy）
@@ -518,12 +547,13 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
         date_str = "{}年{}月{}日".format(dy, dmo, dd)
         date_disp = date_str
         tz = _local_tz(ll[0], ll[1], when=datetime.datetime(dy, dmo, dd, 12))
-        tz_label = _tz_label(tz)
+        _tzn3 = _local_tz.__dict__.get("_names", {}).get((round(ll[0], 1), round(ll[1], 1)))
+        tz_label = _tz_label(tz, _tz_abbrev(_tzn3) if _tzn3 else None)
         found["date_str"] = date_str
         found["tz_label"] = tz_label
         if max_magnitude:
-            c = found["frames"][len(found["frames"]) // 2]
-            found["frames"] = [c]
+            c = _pick_max_frame(found["frames"])
+            found["frames"] = [c] if c is not None else found["frames"]
         return _finalize(found, place_ja, date_disp, ll)
     ev = None
     for (y, mo, d) in dates:
@@ -557,8 +587,8 @@ def solar_eclipse_series(date: Optional[str] = None, place: Optional[str] = None
     ev["date_str"] = date_str
     ev["tz_label"] = tz_label
     if max_magnitude:
-        c = ev["frames"][len(ev["frames"]) // 2]
-        ev["frames"] = [c]
+        c = _pick_max_frame(ev["frames"])
+        ev["frames"] = [c] if c is not None else ev["frames"]
     return _finalize(ev, place_ja, date_disp, ll)
 
 

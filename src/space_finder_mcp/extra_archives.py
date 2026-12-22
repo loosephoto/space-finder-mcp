@@ -42,12 +42,24 @@ def _validate_select(sql: str) -> Optional[str]:
     return None
 
 
+def _gfz_default_window():
+    """gfz_kp の既定期間（直近 2 日間 UTC）。
+
+    以前は 2026-12-01〜02 に固定されていたため、時間が経つほど古い窓を返していた
+    （実測 2026-12-22）。実行時刻基準の直近窓にする（GFZ は現在〜過去数日分を返す）。
+    """
+    import datetime as _dt
+    now = _dt.datetime.now(_dt.timezone.utc)
+    return ((now - _dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
 def _gfz_kp(index: str, start: Optional[str], end: Optional[str], limit: int) -> CallToolResult:
     idx = str(index or "Kp").strip()
     if idx not in GFZ_INDICES:
         idx = "Kp"
-    st = str(start or "2026-12-01T00:00:00Z").strip()
-    en = str(end or "2026-12-02T23:59:59Z").strip()
+    st = str(start or "").strip() or _gfz_default_window()[0]
+    en = str(end or "").strip() or _gfz_default_window()[1]
     try:
         r = requests.get("https://kp.gfz.de/app/json/", params={"start": st, "end": en, "index": idx}, headers=UA, timeout=(10, 25))
         r.raise_for_status()

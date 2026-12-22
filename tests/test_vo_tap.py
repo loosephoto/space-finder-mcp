@@ -69,6 +69,14 @@ class VoTapTests(unittest.TestCase):
             r = self.V.archive_search(archive="heasarc", ra=10.68, dec=41.27)
         self.assertIn("Unsupported format", r.structuredContent["error"])
 
+    def test_votable_binary_is_explicit_error(self):
+        """VOTable BINARY は 0 件と誤認させず明示エラーにする（実測 2026-12-22）。"""
+        vot = ('<VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3"><RESOURCE><TABLE>'
+               '<FIELD name="ra"/><DATA><BINARY><STREAM encoding="base64">AAAA</STREAM></BINARY></DATA>'
+               '</TABLE></RESOURCE></VOTABLE>')
+        with self.assertRaises(ValueError):
+            self.V._parse_votable(vot)
+
     def test_network_error(self):
         with mock.patch.object(requests, "get", side_effect=requests.ConnectionError("offline")):
             r = self.V.archive_search(archive="gaia", ra=10.0, dec=20.0)
