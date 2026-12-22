@@ -1659,6 +1659,10 @@ def _orbit3d_result(body_cfg, trail3d, cur, *, ja, en="", when_str="", cam=None,
              else "●は指定時刻の位置。高度 {:.1f} km・速度 {} km/s".format(
                  cur["alt_km"],
                  "{:.2f}".format(cur["speed_kms"]) if cur.get("speed_kms") else "?")),
+            ("情報パネルが現在位置マーカーに重なる配置のため、マーカーはパネルの上に描き直して表示した"
+             if r["verify"].get("panel_overlaps_marker") else ""),
+            ("情報パネルが天体名ラベルに重なる配置のため、天体名はパネルの上に描き直して表示した"
+             if r["verify"].get("panel_overlaps_body_label") else ""),
         ]),
         caption="{} の{}周回軌道（{}）。軌道傾斜 {:g}°・高度 {:g}〜{:g} km。".format(
             ja, body_cfg["ja"], when_str, r["inclination_deg"],

@@ -334,8 +334,19 @@ def render(body_cfg: Dict, trail: Sequence[Dict], cur: Dict, *, ja: str, en: str
     cxyz = to_xyz(cur["lat"], cur["lon"], cur["alt_km"], R)
     mpx, mpy, mdep = view.project(cxyz)
     rr = max(6, W // 110)
-    d.ellipse([mpx - rr - 3, mpy - rr - 3, mpx + rr + 3, mpy + rr + 3], outline=(255, 90, 60), width=3)
-    d.ellipse([mpx - rr, mpy - rr, mpx + rr, mpy + rr], fill=(255, 255, 255))
+    f_body = load_font(max(14, W // 50), bold=True)
+    body_label_xy = (cx - d.textlength(body_ja, font=f_body) / 2, cy + r_body_px + 8)
+    body_label_bb = d.textbbox(body_label_xy, body_ja, font=f_body)
+
+    def _draw_current_marker():
+        d.ellipse([mpx - rr - 3, mpy - rr - 3, mpx + rr + 3, mpy + rr + 3],
+                  outline=(255, 90, 60), width=3)
+        d.ellipse([mpx - rr, mpy - rr, mpx + rr, mpy + rr], fill=(255, 255, 255))
+
+    def _draw_body_label():
+        d.text(body_label_xy, body_ja, font=f_body, fill=(200, 208, 226))
+
+    _draw_current_marker()
 
     # 北極軸（自転軸＝z）を見せる短い線
     px_n, py_n, _ = view.project((0.0, 0.0, R * 1.35))
@@ -343,9 +354,7 @@ def render(body_cfg: Dict, trail: Sequence[Dict], cur: Dict, *, ja: str, en: str
     d.line([(px_s, py_s), (px_n, py_n)], fill=(70, 82, 104), width=max(1, W // 700))
     f_tiny = load_font(max(12, W // 62))
     _tag(d, (px_n + 6, py_n - 16), "自転軸", (96, 108, 130), f_tiny, placed=avoid)
-    d.text((cx - d.textlength(body_ja, font=load_font(max(14, W // 50), bold=True)) / 2,
-            cy + r_body_px + 8), body_ja, font=load_font(max(14, W // 50), bold=True),
-           fill=(200, 208, 226))
+    _draw_body_label()
 
     # 見出し（文字列・フォント・矩形は冒頭で確定済み。ここは描画だけ）
     d.text((18, 14), title, font=f_big, fill=(240, 244, 252))
@@ -387,6 +396,22 @@ def render(body_cfg: Dict, trail: Sequence[Dict], cur: Dict, *, ja: str, en: str
         d.text((22, y0 + i * lh), t, font=f_note,
                fill=(190, 200, 220) if i else (255, 210, 150))
 
+    # 情報パネルが現在位置マーカー・天体名に重なる配置なら、パネルの上に描き直して隠さない
+    # （2D の地表図 `surface_map.panel_placement` と同じ方針。実測 2026-12-22:
+    #  MRO / 火星 orbit3d でパネルがマーカーと天体名を覆い、marker_core_pixels=0・verify.ok=False）。
+    panel_box = (12, y0 - 10 - legend_h, W - 12, W - 10)
+
+    def _overlap(a, b):
+        return not (a[2] < b[0] or a[0] > b[2] or a[3] < b[1] or a[1] > b[3])
+
+    panel_overlaps_body_label = _overlap(panel_box, body_label_bb)
+    panel_overlaps_marker = _overlap(
+        panel_box, (mpx - rr - 3, mpy - rr - 3, mpx + rr + 3, mpy + rr + 3))
+    if panel_overlaps_body_label:
+        _draw_body_label()
+    if panel_overlaps_marker:
+        _draw_current_marker()
+
     # ---- 自己検証: 期待 px と実際の画素 ----
     px0, py0 = mpx, mpy
     core = 0
@@ -418,6 +443,8 @@ def render(body_cfg: Dict, trail: Sequence[Dict], cur: Dict, *, ja: str, en: str
         "segments_behind_body": behind,
         "body_radius_px": round(r_body_px, 2),
         "expected_body_radius_px": round(view.scale.radius_px(R), 2),
+        "panel_overlaps_marker": bool(panel_overlaps_marker),
+        "panel_overlaps_body_label": bool(panel_overlaps_body_label),
         "ok": bool(core > 20 and ring_px > 30 and orbit_px > 10),
     }
     return {

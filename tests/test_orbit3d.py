@@ -181,6 +181,35 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(r["inclination_method"], "body_fixed_approx")
         self.assertAlmostEqual(r["inclination_deg"], 45.0, delta=0.5)
 
+    def test_panel_does_not_hide_current_marker(self):
+        """下部の情報パネルが現在位置マーカーに重なるときは、マーカーをパネルの上に描き直す。
+
+        実測 2026-12-22: MRO / 火星（高度 237 km・傾斜 93°）の orbit3d で、画面下端に来た
+        マーカーが数値パネルに覆われ marker_core_pixels=0・verify.ok=False になっていた。
+        """
+        body = {"ja": "火星", "en": "Mars", "radius": 3396.2}
+        trail = []
+        for k in range(36):
+            th = 2 * math.pi * k / 36
+            r = 3396.2 + 237.0
+            inc = math.radians(93.0)
+            x = r * math.cos(th)
+            y = r * math.sin(th) * math.cos(inc)
+            z = r * math.sin(th) * math.sin(inc)
+            trail.append({"lat": math.degrees(math.asin(z / r)),
+                          "lon": math.degrees(math.atan2(y, x)), "alt_km": 237.0})
+        hits = 0
+        for p in trail:
+            cur = dict(p, dist_km=3396.2 + 237.0, speed_kms=3.44)
+            res = orbit3d.render(body, trail, cur, ja="MRO", en="MRO", when_str="t",
+                                 out_px=600)
+            if res["verify"]["panel_overlaps_marker"]:
+                hits += 1
+                self.assertGreater(res["verify"]["marker_core_pixels"], 20)
+                self.assertGreater(res["verify"]["marker_ring_pixels"], 30)
+                self.assertTrue(res["verify"]["ok"])
+        self.assertGreater(hits, 0, "パネルと重なる位置のケースが再現していない")
+
     def test_too_few_points_raises(self):
         with self.assertRaises(ValueError):
             orbit3d.render(self.body, [{"lat": 0, "lon": 0, "alt_km": 100}],
