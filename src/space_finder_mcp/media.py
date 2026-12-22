@@ -100,6 +100,30 @@ def _search(q: str, media_type: str, limit: int) -> dict:
     return json_object(r)
 
 
+def _collection_total(d) -> int:
+    if isinstance(d, dict):
+        coll = d.get("collection")
+        if isinstance(coll, dict):
+            meta = coll.get("metadata")
+            if isinstance(meta, dict):
+                try:
+                    return int(meta.get("total_hits") or 0)
+                except (TypeError, ValueError):
+                    return 0
+    return 0
+
+
+def _item_data(it) -> Optional[dict]:
+    """item.data の先頭行を安全に取り出す（data が空・null・非 dict なら None）。"""
+    if isinstance(it, dict):
+        data = it.get("data")
+        if isinstance(data, list):
+            for row in data:
+                if isinstance(row, dict):
+                    return row
+    return None
+
+
 def _search_or_error(q: str, media_type: str, limit: int):
     """検索を実行し、失敗時は (エラーCallToolResult, None)、成功時は (None, dict) を返す。
 
@@ -146,7 +170,8 @@ def _fetch_image_bytes(url: str, max_bytes: int = 3_500_000) -> Optional[bytes]:
 
 def _first_image_url(item: dict, nasa_id: str) -> Optional[str]:
     """item から表示用画像URL（できるだけ大きく、大きすぎないもの）を選ぶ。"""
-    urls = [l.get("href", "") for l in item.get("links", []) if isinstance(l, dict)]
+    _links = item.get("links") if isinstance(item.get("links"), list) else []
+    urls = [l.get("href", "") for l in _links if isinstance(l, dict)]
     # 大きい→小さいの順。~orig は避け、~medium / ~large / ~small の順で選ぶ
     for size in ("~large.jpg", "~medium.jpg", "~small.jpg", "~thumb.jpg"):
         for u in urls:
@@ -215,19 +240,24 @@ def search_space_images(query: str, limit: int = 3, show_inline: bool = True,
     if err is not None:
         return err
     items = _items(d)
-    total = d.get("collection", {}).get("metadata", {}).get("total_hits", 0)
+    total = _collection_total(d)
 
     records = []
     content_blocks = []
     for it in items:
-        data = it.get("data", [{}])[0]
+        data = _item_data(it)
+        if data is None:
+            continue
+        _dc = data.get("date_created") if isinstance(data.get("date_created"), str) else ""
+        _desc = data.get("description") if isinstance(data.get("description"), str) else ""
+        _kw = data.get("keywords") if isinstance(data.get("keywords"), list) else []
         rec = {
             "title": data.get("title", ""),
             "nasa_id": data.get("nasa_id", ""),
-            "date": data.get("date_created", "")[:10],
-            "description": (data.get("description") or "")[:200],
+            "date": _dc[:10],
+            "description": _desc[:200],
             "image_url": _first_image_url(it, data.get("nasa_id", "")),
-            "keywords": data.get("keywords", [])[:8],
+            "keywords": _kw[:8],
         }
         records.append(rec)
 
@@ -417,7 +447,7 @@ def _pick_video_urls(nasa_id: str) -> dict:
 
 
 def _first_poster_url(item: dict) -> Optional[str]:
-    for l in item.get("links", []):
+    for l in (item.get("links") if isinstance(item.get("links"), list) else []):
         if isinstance(l, dict):
             h = l.get("href", "")
             if h.lower().endswith((".jpg", ".jpeg", ".png")):
@@ -449,22 +479,27 @@ def search_space_videos(query: str, limit: int = 3, show_poster: bool = True) ->
     if err is not None:
         return err
     items = _items(d)
-    total = d.get("collection", {}).get("metadata", {}).get("total_hits", 0)
+    total = _collection_total(d)
 
     records = []
     for it in items:
-        data = it.get("data", [{}])[0]
+        data = _item_data(it)
+        if data is None:
+            continue
         nid = data.get("nasa_id", "")
         urls = _pick_video_urls(nid)
+        _dc2 = data.get("date_created") if isinstance(data.get("date_created"), str) else ""
+        _desc2 = data.get("description") if isinstance(data.get("description"), str) else ""
+        _kw2 = data.get("keywords") if isinstance(data.get("keywords"), list) else []
         rec = {
             "title": data.get("title", ""),
             "nasa_id": nid,
-            "date": data.get("date_created", "")[:10],
-            "description": (data.get("description") or "")[:250],
+            "date": _dc2[:10],
+            "description": _desc2[:250],
             "video_url": urls["preview"] or urls["medium"] or urls["mobile"],  # 推奨再生URL
             "urls": {k: v for k, v in urls.items() if k != "poster"},          # 解像度別
             "poster_url": _first_poster_url(it),
-            "keywords": data.get("keywords", [])[:8],
+            "keywords": _kw2[:8],
         }
         records.append(rec)
 

@@ -1916,6 +1916,101 @@ class NominatimArrayGeocodeTests(unittest.TestCase):
             self.assertIsNone(self._run(payload), payload)
 
 
+class MediaAbnormalShapeTests(unittest.TestCase):
+    """NASA Media Library の異常形状（data 空 / collection null）で例外を漏らさない。
+
+    実測 2026-12-22: `{"collection":{"items":[{"data":[],...}]}}` で IndexError、
+    `{"collection":null}` で AttributeError がツール外へ漏れていた。
+    """
+
+    class _Resp:
+        def __init__(self, payload):
+            self._p = payload
+            self.text = json.dumps(payload)
+            self.status_code = 200
+            self.headers = {"Content-Type": "application/json"}
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._p
+
+    def _run(self, payload):
+        from space_finder_mcp import media
+        orig = requests.get
+        requests.get = lambda *a, **k: self._Resp(payload)
+        media._search.cache_clear()
+        try:
+            return media.search_space_images("mars", limit=1, show_inline=False)
+        finally:
+            requests.get = orig
+            media._search.cache_clear()
+
+    def test_empty_data_and_null_collection_do_not_raise(self):
+        for payload in (
+                {"collection": {"items": [{"data": [], "links": []}],
+                                "metadata": {"total_hits": 1}}},
+                {"collection": None},
+                {"collection": {"items": [{"data": None}], "metadata": {"total_hits": 0}}}):
+            res = self._run(payload)
+            self.assertEqual(res.structuredContent.get("total"), 0, payload)
+            self.assertEqual(res.structuredContent.get("results"), [], payload)
+
+
+class JaxaPartialFailureTests(unittest.TestCase):
+    """子 collection の一時失敗を 24h キャッシュせず、failed 件数を返す。
+
+    実測 2026-12-22: 2 件目の取得失敗で 1 件だけ返し、復旧後もキャッシュで欠落していた。
+    """
+
+    class _Resp:
+        def __init__(self, payload):
+            self._p = payload
+            self.text = json.dumps(payload)
+            self.status_code = 200
+            self.headers = {"Content-Type": "application/json"}
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._p
+
+    def test_partial_failure_not_cached(self):
+        from space_finder_mcp import jaxa
+        root = {"id": "root", "links": [
+            {"rel": "child", "href": "https://x/c1/collection.json"},
+            {"rel": "child", "href": "https://x/c2/collection.json"}]}
+        state = {"fail": True}
+
+        def fake(url, **kw):
+            if url.endswith("catalog.json"):
+                return self._Resp(root)
+            if url.endswith("c1/collection.json"):
+                return self._Resp({"id": "c1", "title": "one", "assets": {"a": {}}})
+            if url.endswith("c2/collection.json"):
+                if state["fail"]:
+                    raise requests.ConnectionError("transient")
+                return self._Resp({"id": "c2", "title": "two", "assets": {"b": {}}})
+            raise AssertionError(url)
+
+        orig = requests.get
+        requests.get = fake
+        jaxa.jaxa_datasets.cache_clear()
+        try:
+            r1 = jaxa.jaxa_datasets(limit=10)
+            self.assertEqual([c["id"] for c in r1.structuredContent["results"]], ["c1"])
+            self.assertEqual(r1.structuredContent.get("failed"), 1)
+            state["fail"] = False
+            r2 = jaxa.jaxa_datasets(limit=10)
+            self.assertEqual([c["id"] for c in r2.structuredContent["results"]], ["c1", "c2"])
+            self.assertEqual(r2.structuredContent.get("failed"), 0)
+        finally:
+            requests.get = orig
+            jaxa.jaxa_datasets.cache_clear()
+
+
 def _de421_available():
     return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
                                       "Temp", "skyfield_data", "de421.bsp"))

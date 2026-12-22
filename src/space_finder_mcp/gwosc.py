@@ -201,12 +201,35 @@ def gw_events(
         )
 
     # ---- カタログ内イベント一覧モード ----
-    fetch_size = min(100, max(lim * 3, lim)) if det_q else lim
+    # 検出器で絞り込む場合は先頭ページだけでは誤答になる（実測 2026-12-22:
+    # GW170817（G1 含む）は 10 ページ目にあり、先頭 100 件では total=0 になっていた）。
+    # `next` が無くなるまでページをたどり、絞り込み後に lim 件集まったら打ち切る。
+    raw_items: list = []
+    total = None
+    d = None
     try:
-        d = _get_json(
-            f"{API}/catalogs/{cat_q}/events",
-            params={"pagesize": fetch_size, "include-default-parameters": "true"},
-        )
+        url_next = f"{API}/catalogs/{cat_q}/events"
+        _page = 1
+        while True:
+            d = _get_json(url_next, params={"pagesize": 50,
+                                            "include-default-parameters": "true",
+                                            "page": _page})
+            if total is None:
+                total = d.get("results_count")
+            raw_items.extend(it for it in as_list(d.get("results")) if isinstance(it, dict))
+            if not det_q:
+                break
+            _matched = sum(1 for it in raw_items
+                           if det_q in [str(x).upper() for x in as_list(it.get("detectors"))])
+            if _matched >= lim:
+                break
+            nxt = d.get("next")
+            if not isinstance(nxt, str) or not nxt.startswith("https://"):
+                break
+            url_next = nxt
+            _page += 1
+            if _page > 100:
+                break
     except requests.RequestException as e:
         resp = getattr(e, "response", None)
         if getattr(resp, "status_code", None) == 404:
@@ -219,8 +242,6 @@ def gw_events(
             structuredContent={"error": str(e), "catalog": cat_q, "source": SOURCE},
         )
 
-    total = d.get("results_count")
-    raw_items = [it for it in as_list(d.get("results")) if isinstance(it, dict)]
     events: list[dict] = []
     for it in raw_items:
         dets = [str(x) for x in as_list(it.get("detectors"))]

@@ -107,6 +107,37 @@ class ParallelFetchAndSessionTests(unittest.TestCase):
         self.assertEqual(m_get.call_count, 1)
         self.assertTrue(m_get.call_args.args[0].endswith("/SEP"))
 
+    def test_non_list_payload_is_error_not_empty_success(self):
+        """HTTP 200 でも dict（メッセージ等）は「記録なし」成功にしない（実測 2026-12-22）。"""
+        from space_finder_mcp import donki
+        import requests as _rq
+
+        class _R:
+            def __init__(self, payload):
+                self._p = payload; self.status_code = 200; self.history = []
+                self.headers = {"Content-Type": "application/json"}
+                self.content = b"{}"
+            def raise_for_status(self): pass
+            def json(self): return self._p
+
+        with mock.patch.object(requests, "get", return_value=_R({"message": "rate limited"})):
+            with self.assertRaises(_rq.RequestException):
+                donki._get("FLR", {})
+
+    def test_bad_row_types_do_not_leak(self):
+        """classType が数値・beginTime が None の行でも例外を漏らさない（実測 2026-12-22）。"""
+        from space_finder_mcp import donki
+        orig = donki._get_cached
+        donki._get_cached = lambda *a, **k: [
+            {"flrID": "x", "classType": 5, "beginTime": None, "peakTime": None}]
+        donki.space_weather.cache_clear()
+        try:
+            res = donki.space_weather(kind="flare", limit=3)
+        finally:
+            donki._get_cached = orig
+            donki.space_weather.cache_clear()
+        self.assertIn("5", res.content[0].text)
+
 
 if __name__ == "__main__":
     unittest.main()

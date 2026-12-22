@@ -90,6 +90,15 @@ def _kp_label(kp: float) -> str:
     return ""
 
 
+def _num(v):
+    """数値化できない値（None・文字列等）は 0 に落とす（行データの型異常で落とさない）。"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0
+    return f
+
+
 def _get(endpoint: str, params: dict, timeout: int = READ_TIMEOUT) -> list:
     """DONKI の1エンドポイントを取得して JSON を返す（認証不要・予算管理なし）。
 
@@ -113,12 +122,20 @@ def _get(endpoint: str, params: dict, timeout: int = READ_TIMEOUT) -> list:
             .format(r.history[0].status_code, r.url))
     r.raise_for_status()
     try:
-        return r.json()
+        payload = r.json()
     except ValueError:
         raise requests.RequestException(
             "DONKI が JSON を返しませんでした（HTTP {}・{} bytes・Content-Type {}）"
             .format(r.status_code, len(r.content or b""),
                     (r.headers.get("Content-Type") or "?").split(";")[0]))
+    if not isinstance(payload, list):
+        # HTTP 200 でも dict（メッセージ等）が返ることがある。list でなければ「記録なし」
+        # ではなく取得失敗として扱う（実測 2026-12-22: {"message": "rate limited"} が
+        # 成功応答になっていた）。
+        raise requests.RequestException(
+            "DONKI が予期しない応答形式を返しました（HTTP {}・{}）".format(
+                r.status_code, type(payload).__name__))
+    return payload
 
 
 @ttl_cache(TTL_SHORT, maxsize=64)
@@ -205,14 +222,20 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
             return label, rows, jrows, None
         except requests.RequestException as e:
             return label, None, None, "{}: {}".format(label, nasa_budget.redact(e)[:80])
+        except Exception as e:
+            # 行データの型異常（classType が数値等）で例外を漏らさず、そのカテゴリを失敗として報告する
+            return label, None, None, "{}: {}".format(label, error_brief(e))
 
     def _parse_flare(data, lim):
         rows, jrows = [], []
         for r in _newest(data, lim, _TIME_KEY["FLR"]):
             ct = r.get("classType", "?")
+            if not isinstance(ct, str):
+                ct = str(ct)
             cls = ct[0] if ct and ct[0] in "ABCMX" else "?"
             desc = _FLARE_CLASS.get(cls, "")
-            row = f"- **{ct}** フレア  開始 {r.get('beginTime','')[:16].replace('T',' ')}  "
+            _bt = r.get("beginTime") if isinstance(r.get("beginTime"), str) else ""
+            row = f"- **{ct}** フレア  開始 {_bt[:16].replace('T',' ')}  "
             if r.get("sourceLocation"):
                 row += f"位置 {r['sourceLocation']}  "
             row += f"({desc})" if desc else ""
@@ -225,7 +248,9 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
     def _parse_cme(data, lim):
         rows, jrows = [], []
         for r in _newest(data, lim, _TIME_KEY["CME"]):
-            speed_raw = (r.get("cmeAnalyses") or [{}])[0].get("speed") if r.get("cmeAnalyses") else None
+            _an = r.get("cmeAnalyses")
+            speed_raw = (_an[0].get("speed") if isinstance(_an, list) and _an
+                         and isinstance(_an[0], dict) else None)
             try:
                 speed = float(speed_raw) if speed_raw is not None else None
             except (TypeError, ValueError):
@@ -244,8 +269,9 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
     def _parse_gst(data, lim):
         rows, jrows = [], []
         for r in _newest(data, lim, _TIME_KEY["GST"]):
-            kp_list = r.get("allKpIndex") or []
-            max_kp = max((k.get("kpIndex", 0) for k in kp_list), default=0)
+            kp_list = as_list(r.get("allKpIndex"))
+            kp_list = [k for k in kp_list if isinstance(k, dict)]
+            max_kp = max((_num(k.get("kpIndex")) for k in kp_list), default=0)
             lab = _kp_label(max_kp)
             row = f"- 地磁気嵐  開始 {r.get('startTime','')[:16].replace('T',' ')}  Kp最大 {max_kp}"
             row += f"（{lab}）" if lab else ""
@@ -258,7 +284,7 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
     def _parse_sep(data, lim):
         rows, jrows = [], []
         for r in _newest(data, lim, _TIME_KEY["SEP"]):
-            ev = r.get("eventTime") or ""
+            ev = r.get("eventTime") if isinstance(r.get("eventTime"), str) else ""
             row = f"- 太陽粒子現象  発生 {ev[:16].replace('T',' ')}  "
             if r.get("instruments"):
                 row += "(" + ", ".join(i.get("displayName") for i in r["instruments"][:2]) + ")"

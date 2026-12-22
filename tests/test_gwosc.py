@@ -81,6 +81,25 @@ class GwoscTests(unittest.TestCase):
         self.assertEqual(r.structuredContent["shown"], 1)
         self.assertEqual(r.structuredContent["events"][0]["name"], "GW2")
 
+    def test_detector_filter_scans_all_pages(self):
+        """検出器フィルタは後ページ（G1 は 10 ページ目）まで探して誤答しない（実測 2026-12-22）。"""
+        def ev(name, dets):
+            return {"name": name, "catalog": "GWTC", "gps": 1.0,
+                    "detectors": dets, "default_parameters": []}
+        pages = {
+            1: {"results_count": 3, "next": "https://gwosc.org/api/v2/catalogs/GWTC/events?page=2",
+                "results": [ev("GW1", ["H1"]), ev("GW2", ["L1"])]},
+            2: {"results_count": 3, "next": None, "results": [ev("GW170817", ["G1", "H1"])]},
+        }
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            return _FakeResp(pages.get((params or {}).get("page", 1), pages[1]))
+
+        with mock.patch.object(requests, "get", fake_get):
+            r = self.G.gw_events(catalog="GWTC", detector="G1", limit=10)
+        self.assertEqual(r.structuredContent["shown"], 1)
+        self.assertEqual(r.structuredContent["events"][0]["name"], "GW170817")
+
     def test_network_error_returns_error_result(self):
         with mock.patch.object(requests, "get", side_effect=requests.ConnectionError("offline")):
             r = self.G.gw_events(catalog="GWTC")
