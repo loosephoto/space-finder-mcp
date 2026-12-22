@@ -1841,6 +1841,56 @@ class ErrorTextNoiseTests(unittest.TestCase):
             "x.example からの応答がタイムアウトしました")
 
 
+class NominatimArrayGeocodeTests(unittest.TestCase):
+    """Nominatim は JSON 配列を返す（json_object を通すと常に None になる）。
+
+    実測: `astronomy_weather(place="Royal Observatory Greenwich")` が
+    `geocode failed` になり、`_geocode_nominatim` が丸ごと死んでいた。
+    """
+
+    class _Resp:
+        def __init__(self, payload):
+            self._p = payload
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._p
+
+    def _run(self, nominatim_payload):
+        from space_finder_mcp import weather_astro as wa
+
+        def fake_get(url, *a, **k):
+            if "nominatim" in url:
+                return self._Resp(nominatim_payload)
+            return self._Resp({"results": []})
+
+        orig = requests.get
+        orig_last = getattr(wa._geocode_nominatim, "_last_call", 0.0)
+        wa._geocode_nominatim._last_call = 0.0
+        wa._geocode.cache_clear()
+        requests.get = fake_get
+        try:
+            return wa._geocode("Royal Observatory Greenwich")
+        finally:
+            requests.get = orig
+            wa._geocode_nominatim._last_call = orig_last
+            wa._geocode.cache_clear()
+
+    def test_array_response_resolves_place(self):
+        got = self._run([{"lat": "51.4779", "lon": "-0.0015",
+                          "display_name": "Royal Observatory Greenwich, London"}])
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got["latitude"], 51.4779, places=3)
+        self.assertAlmostEqual(got["longitude"], -0.0015, places=3)
+        self.assertIn("Royal Observatory Greenwich", got["name"])
+
+    def test_non_list_payload_is_none(self):
+        for payload in ({"message": "rate limited"}, None, "<html>error</html>", [1, 2]):
+            self.assertIsNone(self._run(payload), payload)
+
+
 def _de421_available():
     return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
                                       "Temp", "skyfield_data", "de421.bsp"))

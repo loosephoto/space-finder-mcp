@@ -336,6 +336,7 @@ uv run python scripts/check-tools.py                  # 全77ツール実呼び�
 - リポジトリ: https://github.com/loosephoto/space-finder-mcp
 
 ## 更新履歴
+- v0.71.2 — **Nominatim 地名フォールバック修正**: `weather_astro.py` の `_geocode_nominatim` が Nominatim の JSON **配列** を `json_object()` に渡して `{}` に潰し、`if res:` が常に偽になっていた（`astronomy_weather(place="Royal Observatory Greenwich")` が `geocode failed`）。`json_array()` へ変更し、先頭要素が dict のときだけ採用・`TypeError` も捕捉。回帰テスト `tests/test_audit_fixes.py::NominatimArrayGeocodeTests` を追加。
 - v0.71.1 — **VO-TAP 実測バグ修正 & README 表記統一**: `vo_tap.py` で ①`heasarc` を `FORMAT=text`（パイプ区切り）＋実在列（`name,obsid,ra,dec,estimated_exposure,time`）に修正（`csv`/`json` 拒否および `votable` BINARY 返却を解消）、②`esasky` の代表テーブルを実在の `observations.mv_cheops_obs_fdw`（`ra_deg`/`dec_deg`）に修正、③`irsa` の座標系を `J2000` に修正（空間インデックス適用）＋read timeout 45s、④VOTable `QUERY_STATUS=ERROR` を明示エラー化、⑤`README.md` 末尾の古い `67 ツール` 表記を `77 ツール` に修正。
 - v0.71.0 — **CDS HiPS2FITS & Helioviewer API v2 画像取得を追加（76→77 ツール）**: `sky_image_fetch`（`sky_imagery.py`）を追加。全天サーベイ画像切り出し（DSS2/2MASS/AllWISE/SDSS/GALEX/PanSTARRS）と太陽・コロナグラフ画像（SDO/AIA・HMI・SOHO/LASCO・GOES/CCOR-1）を `save_output()`＋`media_link_line()`＋`ImageContent` 契約準拠で返す（認証不要）。
 - v0.70.0 — **学術補助・研究グラフ 7 ソース & 補助アーカイブ 4 ソースを追加（74→76 ツール）**: ①`scholarly_graph`（`scholarly_graph.py`）を追加（OpenCitations Meta v1/Index v2・ROR v2・ORCID v3・ASCL〔7日ディスクキャッシュ〕・NASA OSDR・Dryad v2・HAL）。②`extra_archives`（`extra_archives.py`）を追加（GFZ Potsdam Kp JSON・SDSS DR18 SQL〔SELECT 限定〕・ESA PSA EPN-TAP・Europlanet VESPA EPN-TAP）。すべて認証不要。

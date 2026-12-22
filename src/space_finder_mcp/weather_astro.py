@@ -30,7 +30,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 
 from .cache import TTL_DAILY, TTL_FORECAST, ttl_cache
 from .img_common import figure_text_block, media_link_line, save_output
-from .input_utils import as_float, as_int, as_list, json_object, error_brief
+from .input_utils import as_float, as_int, as_list, json_array, json_object, error_brief
 from .jma_rain import rain_images
 from .name_common import ResolverUnavailable
 
@@ -696,8 +696,10 @@ def _geocode_nominatim(place: str) -> Optional[dict]:
                                  "addressdetails": 1},
                          headers=ua, timeout=(20, 20))
         r.raise_for_status()
-        res = json_object(r)
-        if res:
+        # Nominatim は **JSON 配列** を返す（json_object は list を {} に落とすため、
+        # それを使うと if res: が常に偽になりフォールバックが丸ごと働かない）。
+        res = json_array(r)
+        if res and isinstance(res[0], dict):
             it = res[0]
             disp = it.get("display_name", it.get("name", q))
             return {"latitude": float(it["lat"]), "longitude": float(it["lon"]),
@@ -707,6 +709,6 @@ def _geocode_nominatim(place: str) -> Optional[dict]:
         # 黙って落ちるのを防ぐ）。
         raise ResolverUnavailable(
             "Nominatim（地名解決）に接続できませんでした: {}".format(str(ex)[:120])) from ex
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         pass
     return None
