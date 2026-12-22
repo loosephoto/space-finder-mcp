@@ -251,6 +251,21 @@ def _load():
     return timescale_shim()
 
 
+def _when_range_error(when_iso):
+    """when が天体暦（DE421）の収録期間外なら理由文を返す（範囲内・判定不能は None）。
+
+    実測 2026-12-22: `when="9999-12-31T23:59:59Z"` の comet_orbit / asteroid_orbit で
+    `t.utc_strftime` が `ValueError` を投げてツール外へ漏れていた。入口で暦範囲を
+    確かめ、他ツール（skyfield_pos / solar_eclipse_series）と同じ
+    `ephemeris_range` エラー結果に揃える。
+    """
+    from .ground_view import _parse_when, ephemeris_range_error
+    parsed = _parse_when(when_iso)
+    if parsed == "bad":
+        return None
+    return ephemeris_range_error(parsed)
+
+
 def _resolve_when(when_iso, ts):
     """ISO8601 を UTC として解釈し Skyfield 時刻へ。省略・空白のみは現在。不正なら None。"""
     txt = "" if when_iso is None else str(when_iso).strip()
@@ -1153,6 +1168,7 @@ def solar_system_now(when=None, asteroid: Optional[str] = None,
 
     Args:
         when: 時刻 ISO8601（例 "2026-09-09T11:00:00Z"）。省略時は現在時刻。
+            天体暦（DE421）の収録期間 1899-07-29〜2053-10-09 の外は ephemeris_range エラー。
         asteroid: 小惑星（例 "イトカワ"/"itokawa"/"25143", "ベンヌ", "アポフィス"）。view="asteroid_orbit" では楕円軌道全体を描く。
         asteroid2: 2つ目の小惑星。
         probe: 遠方探査機（例 "ボイジャー1号"/"voyager1"/"パイオニア10号"/"はやぶさ2"/
@@ -1224,6 +1240,17 @@ def solar_system_now(when=None, asteroid: Optional[str] = None,
     保存し、同じパスを structuredContent.image_path にも入れます）。
     回答時はこのリンクをそのまま提示してください（画像が描画されない環境では唯一の導線）。
     """
+    _range_msg = _when_range_error(when)
+    if _range_msg:
+        # 暦範囲外は view を問わず入口で返す（utc_strftime の ValueError 漏出・
+        # 「DE421 読み込み失敗…ネットワーク確認」への誤誘導を防ぐ）。
+        from .ground_view import EPH_MAX_UTC, EPH_MIN_UTC
+        return CallToolResult(
+            content=[TextContent(type="text", text=_range_msg)],
+            structuredContent={"error": "ephemeris_range", "when": str(when),
+                               "supported": [EPH_MIN_UTC.strftime("%Y-%m-%d"),
+                                             EPH_MAX_UTC.strftime("%Y-%m-%d")]},
+        )
     vw = str(view or "system").strip().lower()
     if vw in ("asteroid_orbit", "asteroid-orbit", "小惑星軌道"):
         names = _split_object_names(asteroid) + _split_object_names(asteroid2)

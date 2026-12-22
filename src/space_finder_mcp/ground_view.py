@@ -319,7 +319,13 @@ def _parse_when(when):
     if off and off not in ("Z", "z"):
         body = off[1:].replace(":", "")
         shift = _dt.timedelta(hours=int(body[:2]), minutes=int(body[2:4]))
-        base = base - shift if off[0] == "+" else base + shift
+        try:
+            base = base - shift if off[0] == "+" else base + shift
+        except OverflowError:
+            # 年 1 / 9999 の端をまたぐオフセットは datetime の範囲を越える。
+            # 例外にせず、暦範囲外として弾ける端の値へ寄せる（実測 2026-12-22）。
+            base = (_dt.datetime(1, 1, 1, tzinfo=_dt.timezone.utc) if off[0] == "+"
+                    else _dt.datetime(9999, 12, 31, 23, 59, 59, tzinfo=_dt.timezone.utc))
     return (base.year, base.month, base.day, base.hour, base.minute, base.second)
 
 

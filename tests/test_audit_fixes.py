@@ -218,10 +218,35 @@ class EphemerisRangeTests(unittest.TestCase):
         self.assertIn("DE421", gv.ephemeris_range_error((2999, 12, 31, 0, 0, 0)))
         self.assertIn("DE421", gv.ephemeris_range_error((1800, 1, 1, 0, 0, 0)))
 
-    def test_solar_system_now_reports_no_planets(self):
+    def test_solar_system_now_out_of_range_is_ephemeris_range(self):
+        """暦範囲外の when は view を問わず ephemeris_range エラー（例外・誤誘導文にしない）。
+
+        以前は view=system が no_planets、comet_orbit / asteroid_orbit は
+        `utc_strftime` の ValueError がツール外へ漏れていた（実測 2026-12-22）。
+        """
         from space_finder_mcp import solar_system as ss
-        res = ss.solar_system_now(when="2100-01-01T00:00:00Z")
-        self.assertEqual((res.structuredContent or {}).get("error"), "no_planets")
+        views = (dict(view="system"), dict(view="comet_orbit", comet="ハレー彗星"),
+                 dict(view="asteroid_orbit", asteroid="ベンヌ"),
+                 dict(view="comet_orbit", comet="ハレー彗星,エンケ彗星"),
+                 dict(view="apparition", comet="ハレー彗星"))
+        for kw in views:
+            for when in ("2100-01-01T00:00:00Z", "9999-12-31T23:59:59Z",
+                         "2054-01-01T00:00:00Z", "1899-01-01T00:00:00Z"):
+                res = ss.solar_system_now(when=when, **kw)
+                sc = res.structuredContent or {}
+                self.assertEqual(sc.get("error"), "ephemeris_range", (when, kw))
+                self.assertIn("DE421", res.content[0].text)
+                self.assertNotIn("読み込みに失敗しました", res.content[0].text)
+
+    def test_offset_crossing_year_bounds_does_not_raise(self):
+        from space_finder_mcp import ground_view as gv
+        from space_finder_mcp import sky_overlay as so
+        self.assertEqual(gv._parse_when("0001-01-01T00:00:00+09:00"), (1, 1, 1, 0, 0, 0))
+        self.assertEqual(gv._parse_when("9999-12-31T23:59:59-09:00"),
+                         (9999, 12, 31, 23, 59, 59))
+        self.assertIsNotNone(gv.ephemeris_range_error(gv._parse_when("0001-01-01T00:00:00+09:00")))
+        res = so.sky_map_with_satellites(when="0001-01-01T00:00:00+09:00")
+        self.assertEqual((res.structuredContent or {}).get("error"), "ephemeris_range")
 
 
 class SpaceCalendarValidationTests(unittest.TestCase):
