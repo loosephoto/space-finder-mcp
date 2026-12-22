@@ -288,6 +288,19 @@ def add_legend_band(img, lines, *, font, title_font=None, pad: int = 10, line_ga
         bb = probe.textbbox((0, 0), t, font=f)
         return bb[3] - bb[1]
 
+    # 幅を超える行はフォントを小さくしてキャンバス幅に収める（従来は右端が切れていた）。
+    _base_f = font
+    _avail = w - 24
+    for _sz in (getattr(font, "size", 20), 18, 16, 14, 12, 10):
+        try:
+            _cand = load_font(max(9, int(_sz)))
+        except Exception:
+            _cand = font
+        if all(probe.textlength(str(t), font=_cand) <= _avail for t in lines if t):
+            _base_f = _cand
+            break
+    font = _base_f
+
     hts = [(_lh(title_font or font, t) if (i == 0 and title_font) else _lh(font, t))
            for i, t in enumerate(lines)]
     band_h = pad * 2 + sum(hts) + line_gap * max(0, len(lines) - 1)

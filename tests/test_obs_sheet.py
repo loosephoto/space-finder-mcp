@@ -107,6 +107,32 @@ class SheetTests(unittest.TestCase):
                     hit += 1
         self.assertGreaterEqual(hit, 8, "地点マーカーが画素で見つからない")
 
+    def test_night_heading_and_bar_labels_do_not_overlap(self):
+        """夜行の見出しと高雲量の棒値ラベルが重ならない（実測 2026-12-22: 88px² 交差）。"""
+        from PIL import ImageDraw
+        from space_finder_mcp.img_common import load_font as lf
+        im = Image.new("RGB", (1200, 400), (0, 0, 0))
+        d = ImageDraw.Draw(im)
+        hrs = hours({"18": 72, "19": 72, "20": 72, "21": 72, "22": 72, "23": 72,
+                     "0": 72, "1": 72, "2": 72, "3": 72, "4": 72, "5": 72})
+        box = (12, 360, 1188, 500)
+        n = osheet._night_row(d, box, hrs, "明日の夜 18:00 → 翌 06:00", MOON,
+                              18, 30)
+        self.assertEqual(n, 12)
+        hdr = lf(17, True)
+        hbox = d.textbbox((box[0], box[1]), "明日の夜 18:00 → 翌 06:00", font=hdr)
+        # 値ラベル「72」は見出し帯（hbox の下端付近）に入らない。ピクセルを数える:
+        # 見出し矩形内に描かれた値ラベルの色（NGC 色）の画素が無いこと
+        px = im.load()
+        col = osheet.NGC
+        hit = 0
+        for y in range(max(0, hbox[1] - 2), min(im.height, hbox[3] + 2)):
+            for x in range(max(0, hbox[0]), min(im.width, hbox[2])):
+                c = px[x, y]
+                if abs(c[0] - col[0]) + abs(c[1] - col[1]) + abs(c[2] - col[2]) <= 60:
+                    hit += 1
+        self.assertEqual(hit, 0, "値ラベルが見出し帯に入り込んでいる")
+
     def test_verdict_follows_cloud_threshold(self):
         """判定は**今夜の雲量**（タイムラインの最大値）で決まる。
 

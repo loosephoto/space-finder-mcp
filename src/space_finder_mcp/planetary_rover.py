@@ -730,7 +730,12 @@ def planetary_rover_location_map(body: str = "mars", rover: str = "perseverance"
                 continue
             d.ellipse([_sx - 7, _sy - 7, _sx + 7, _sy + 7], outline=(255, 210, 60), width=3)
             _f_other = load_font(15, bold=True)
-            d.text((_sx + 10, _sy - 9), _st.get("ja", _k), font=_f_other, fill=(255, 225, 120))
+            _ot = _st.get("ja", _k)
+            _ow = d.textlength(_ot, font=_f_other)
+            _ox = _sx + 10
+            if _ox + _ow > img.size[0] - 6:
+                _ox = max(6.0, _sx - 10 - _ow)
+            d.text((_ox, _sy - 9), _ot, font=_f_other, fill=(255, 225, 120))
             other_sites_drawn.append({"id": _k, "ja": _st.get("ja", _k),
                                       "lat": _sla, "lon": _slo})
 
@@ -744,8 +749,15 @@ def planetary_rover_location_map(body: str = "mars", rover: str = "perseverance"
     # ラベル（地点が無いときは描かない＝地図中央に「ここにいる」ように見えるのを避ける）
     if has_point:
         lab = f"{rover_ja} 着陸予定点" if landing_site else f"{rover_ja} 現在地"
-        d.rectangle([cx + 16, cy - 22, cx + 16 + 380, cy + 30], fill=(0, 0, 0, 220))
-        d.text((cx + 22, cy - 16), lab, font=f_big, fill=(255, 255, 255))
+        _lw = d.textlength(lab, font=f_big) + 16
+        _lx = cx + 16
+        if _lx + _lw > img.size[0] - 6:
+            _lx = max(6.0, cx - 16 - _lw)
+        d.rectangle([_lx, cy - 22, _lx + _lw, cy + 30], fill=(0, 0, 0, 220))
+        d.text((_lx + 8, cy - 16), lab, font=f_big, fill=(255, 255, 255))
+        # 名札の背景に現在の赤マーカーが埋もれないよう、最後に描き直す
+        # （従来は固定 380px の背景がマーカーを覆い verify の赤画素が 0 になっていた）。
+        draw_marker(d, (cx, cy), 13, fill=(255, 40, 30), outline_w=4)
     # 凡例パネル（テキストに合わせて高さを決める）
     title = f"{body_cfg['ja']}面探査ローバー {rover_ja} の位置マップ"
     if wp:

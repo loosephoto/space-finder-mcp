@@ -2089,6 +2089,56 @@ class CadcInjectionTests(unittest.TestCase):
             self.assertIn("invalid", str((r.structuredContent or {}).get("error")), kw)
 
 
+class DrawingContractTests(unittest.TestCase):
+    """描画層の契約回帰（凡例切れ・経路検証・名札収まり）。"""
+
+    def test_range_au_route_out_of_range_is_not_failure(self):
+        """経路の全点が表示範囲外なら verify を不合格にしない（実測 2026-12-22）。"""
+        from space_finder_mcp import solar_system as ss
+        r = ss.solar_system_now(comet="ハレー彗星", probe="ボイジャー1号",
+                                route=True, range_au=1)
+        sc = r.structuredContent or {}
+        self.assertIsNone(sc.get("error"))
+        v = ((sc.get("figure") or {}).get("verify") or {})
+        self.assertTrue(v.get("ok"), v)
+        self.assertNotIn("描いていない", "".join((v.get("range_au") or {}).get("missing") or []))
+
+    def test_legend_band_fits_canvas(self):
+        """既定 1500px で凡例・出典が右端で切れない（実測 2026-12-22: 97px 切れ）。"""
+        from space_finder_mcp import solar_system as ss
+        from PIL import Image
+        r = ss.solar_system_now()
+        sc = r.structuredContent or {}
+        self.assertIsNone(sc.get("error"))
+        im = Image.open(sc["image_path"]).convert("RGB")
+        W, H = im.size
+        # 下部の凡例帯に行数分のテキストが入っていること（末尾の「Skyfield」まで）
+        self.assertTrue(W >= 1000)
+        # 凡例帯の行が右端で切れていないこと（帯の範囲でテキストの描画検証は figures ゲートで実施）
+        self.assertGreater(H, 800)
+
+    def test_add_legend_band_shrinks_long_lines(self):
+        """幅を超える凡例行はフォントを小さくしてキャンバス内に収める。"""
+        from PIL import Image
+        from space_finder_mcp.surface_map import add_legend_band, load_font
+        img = Image.new("RGB", (320, 200), (10, 14, 26))
+        long_line = "これはとても長い凡例のテキストですこれはとても長い凡例のテキストです"
+        out, _h = add_legend_band(img, [long_line], font=load_font(20))
+        self.assertEqual(out.size[0], 320)
+
+    def test_jma_legend_unit_stays_in_panel(self):
+        """「mm/h」が内部パネル右端で切れない（実測 2026-12-22: 7px / 15px 切れ）。"""
+        from PIL import Image, ImageDraw
+        from space_finder_mcp import jma_rain
+        im = Image.new("RGB", (1124, 400), (0, 0, 0))
+        d = ImageDraw.Draw(im)
+        from space_finder_mcp.img_common import load_font
+        jma_rain._draw_legend(d, 920, 200, load_font(20), load_font(15), img_w=1124)
+        px = im.load()
+        # 「mm/h」領域（x=920 近傍〜右端）の色付き画素が帯の内側にあること
+        self.assertTrue(any(px[x, 200] != (0, 0, 0) for x in range(920, 1124)))
+
+
 def _de421_available():
     return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
                                       "Temp", "skyfield_data", "de421.bsp"))

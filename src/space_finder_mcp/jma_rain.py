@@ -270,12 +270,16 @@ def _draw_marker(d, x: float, y: float, *, label: str = "", font=None) -> None:
                stroke_width=3, stroke_fill=(255, 255, 255))
 
 
-def _draw_legend(d, x: int, y: int, font, font_sm) -> None:
+def _draw_legend(d, x: int, y: int, font, font_sm, img_w: int = 0) -> None:
     """降水強度の凡例（気象庁公式の色と値）を描く。"""
     d.text((x, y - 26), "降水強度", font=font_sm, fill=(205, 210, 220))
     # 固定オフセット（x+56）だと「降水強度」の文字幅を突き抜けて 120px² 重なっていた。
-    # 実測した文字幅の後ろに置く。
-    d.text((x + d.textlength("降水強度", font=font_sm) + 8, y - 26), "mm/h",
+    # 実測した文字幅の後ろに置く。内部パネル右端（img_w）を超える場合は左へ寄せる。
+    _uw = d.textlength("mm/h", font=font_sm)
+    _ux = x + d.textlength("降水強度", font=font_sm) + 8
+    if img_w and _ux + _uw > img_w - 2:
+        _ux = max(x, img_w - 2 - _uw)
+    d.text((_ux, y - 26), "mm/h",
            font=font_sm, fill=(150, 155, 168))
     for i, (lab, col) in enumerate(reversed(LEGEND)):
         yy = y + i * 30
@@ -323,7 +327,7 @@ def _compose_rain(panels: list, px: tuple, name: str, area: tuple) -> tuple:
             ok = False
         # 降水レイヤーは透明画素＋降水強度色の疎なラスタが正常（無降水なら全面透明）なので、
         # 色数で有効性を判定しない。_cached_image が PNG デコードと寸法を検証済み。
-    _draw_legend(d, PAD + S + PAD + S + PAD, HEAD + PAD + LBL, load_font(20), f_sm)
+    _draw_legend(d, PAD + S + PAD + S + PAD, HEAD + PAD + LBL, load_font(20), f_sm, img_w=d.im.size[0])
     d.text((PAD, h - FOOT + 14), _FOOTER, font=f_f, fill=(160, 165, 178))
     d.text((PAD, h - FOOT + 40),
            "※ 降水は「雲がある」ことの目安であり、雲量そのものではありません。雲量は予報本文を参照してください。",
@@ -424,7 +428,7 @@ def _compose_nowcast(panels: list, px: tuple, name: str) -> tuple:
             ok = False
         if len(set(b.resize((64, 64)).convert("RGB").getdata())) < 16:
             ok = False
-    _draw_legend(d, PAD + S + PAD + S + PAD, HEAD + PAD + LBL, load_font(19), f_sm)
+    _draw_legend(d, PAD + S + PAD + S + PAD, HEAD + PAD + LBL, load_font(19), f_sm, img_w=d.im.size[0])
     d.text((PAD, h - FOOT + 14), _FOOTER, font=f_f, fill=(160, 165, 178))
     d.text((PAD, h - FOOT + 40),
            "※ 地点の十字マーカーが観測予定地。タイルは気象庁の仕様により偶数ズーム(z=8)を使用。",

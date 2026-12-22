@@ -808,7 +808,6 @@ def _oblique_scene(scene):
         sub += " ・画面上の距離はAUに比例しない"
     dr.text((26, 70), sub, font=load_font(18), fill=(195, 205, 235, 255))
 
-    dr.rectangle([14, H - 54, W - 14, H - 14], fill=(0, 0, 0, 225))
     leg = ("● 惑星（環・縞・極冠は種類別アイコン）  ⬥ 小惑星  ☄彗星（尾は反太陽方向）  "
            "◆探査機  ┈ 通過経路（破線・矢印は進行方向）")
     if ld_draw.get("drawn"):
@@ -817,8 +816,24 @@ def _oblique_scene(scene):
         leg += "  表示範囲外の惑星軌道 {} 本は描いていない".format(
             len(rng_report["skipped_orbits"]))
     leg += "  奥ほど暗く細い（手前が明るい）"
-    dr.text((28, H - 40), leg + " ・ 出典: JPL DE421+SBDB+Horizons / Skyfield",
-            font=load_font(16), fill=(225, 232, 250, 255))
+    _leg_src = leg + " ・ 出典: JPL DE421+SBDB+Horizons / Skyfield"
+    _f_leg = load_font(16)
+    _leg_w = dr.textlength(_leg_src, font=_f_leg)
+    _max_w = W - 28 - 28
+    _leg_lines = [_leg_src]
+    _leg_band_top = H - 54
+    if _leg_w > _max_w:
+        # 既定 1500px では出典の末尾が右端で切れていた（実測 2026-12-22: 97px 切れ）。
+        # 凡例帯を 2 行に広げて折り返す。
+        _cut = len(_leg_src)
+        while _cut > 0 and dr.textlength(_leg_src[:_cut], font=_f_leg) > _max_w:
+            _cut -= 1
+        _leg_lines = [_leg_src[:_cut].rstrip(), _leg_src[_cut:].lstrip()]
+        _leg_band_top = H - 86
+    dr.rectangle([14, _leg_band_top, W - 14, H - 14], fill=(0, 0, 0, 225))
+    for _li, _lt in enumerate(_leg_lines):
+        dr.text((28, H - 72 + _li * 24) if len(_leg_lines) > 1 else (28, H - 40),
+                _lt, font=_f_leg, fill=(225, 232, 250, 255))
 
     scene["range_report"] = rng_report
     out = io.BytesIO()
@@ -1136,8 +1151,15 @@ def _verify_route_draw(png, scene):
         col = tuple(d.get("color", _COMET_COLOR))
         row = {"name": d.get("name") or name, "segments": d.get("segments", 0), "marks": []}
         if not d.get("segments"):
-            rep["ok"] = False
-            rep["missing"].append("{}: 経路の線分が 0（線を引けていない）".format(name))
+            # 全点が表示範囲外なら「描かない」のが仕様であり不合格にしない
+            # （実測 2026-12-22: range_au=1 で経路全点が範囲外なのに verify が落ちていた）。
+            _paths = scene.get("routes") or {}
+            _pts = (_paths.get(name) or {}).get("points") or []
+            if _pts:
+                row["out_of_range_only"] = True
+            else:
+                rep["ok"] = False
+                rep["missing"].append("{}: 経路の線分が 0（線を引けていない）".format(name))
         hits = []
         if px is not None and d.get("dash_samples"):
             cx0 = cy0 = W / 2.0

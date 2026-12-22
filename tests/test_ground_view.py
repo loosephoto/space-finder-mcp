@@ -635,6 +635,23 @@ class LabelFitRenderTests(unittest.TestCase):
         self.assertEqual(b["anchor"], "ra")
         self.assertLessEqual(b["x1"], info["size"][0] - gv.LABEL_PAD)
 
+    def test_satellite_labels_stay_inside_and_do_not_hide_markers_NARROW(self):
+        """狭い span でも衛星名札がキャンバス内に収まり、自マーカーを隠さない（実測 2026-12-22）。"""
+        sats = {"ひまわり9号 (静止気象衛星)": dict(alt=45.0, az=180.0),
+                "みちびき4号 (準天頂衛星)": dict(alt=45.0, az=195.0)}
+        scene = _scene(satellites=sats)
+        img, info = gv.render(scene, span=30.0, az0=180.0, sky_h=1000,
+                              lp=gv._set_lp("suburb"))
+        W = info["size"][0]
+        for b in info.get("sat_label_boxes") or []:
+            self.assertLessEqual(b["x1"], W, b)
+        # verify は render() の info には無い（sky_ground の figure.verify）。
+        # ここではマーカー中心の赤画素が名札に覆われず残っていることを直接確かめる。
+        from space_finder_mcp.ground_view import SAT_RGB, pixel_near
+        for nm, (x, y) in info["satellite_px"].items():
+            n = pixel_near(img, (x, y), SAT_RGB, tol=40, r=12)
+            self.assertGreaterEqual(n, 40, (nm, n))
+
 
 if __name__ == "__main__":
     unittest.main()

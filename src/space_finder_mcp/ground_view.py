@@ -1052,6 +1052,9 @@ def draw_satellites(img, sats, span, az0, sky_h, header, font, avoid=()):
     for nm, (x, y) in pts.items():
         dr.ellipse([x - 14, y - 14, x + 14, y + 14], fill=(120, 20, 18))
         dr.ellipse([x - 9, y - 9, x + 9, y + 9], fill=SAT_RGB, outline=(255, 255, 255), width=3)
+    # 名札の「自マーカー回避」: 候補判定に自マーカー矩形も含める（実測 2026-12-22:
+    # 狭い span で名札がキャンバス幅を超え自分のマーカーを覆っていた）。
+    _self_boxes = [(x - 14, y - 14, x + 14, y + 14) for (x, y) in pts.values()]
     placed = []
     for nm, (x, y) in pts.items():
         # 名札はキャンバス右端で切れないようにクランプする（月・惑星の _fit_label と同じ
@@ -1059,31 +1062,48 @@ def draw_satellites(img, sats, span, az0, sky_h, header, font, avoid=()):
         # ただし固定オフセットだと近接する衛星同士で重なる（実測: 「ひまわり9号」×
         # 「みちびき4号」が 1693px²）ので、既に置いた名札と重ならない位置を探す。
         tw = dr.textlength(nm, font=font)
-        cands = []
-        lx = x + 14
-        if lx + tw > W - 6:
-            lx = max(6.0, x - 14 - tw)
-        cands.append((lx, y - 30))
-        cands.append((max(6.0, min(x - 14 - tw, W - tw - 6)), y - 30))
-        cands.append((max(6.0, min(x + 14, W - tw - 6)), y + 18))
-        cands.append((max(6.0, min(x - 14 - tw, W - tw - 6)), y + 18))
+        _font_used = font
+        # 名札幅がキャンバスを超える場合はフォントを小さくしてキャンバス内に収める
+        # （従来はクランプしても右端が切れていた: 実測 W=333 で名札幅 339px）
+        if tw > W - 12:
+            for _sz in (26, 22, 19, 16, 14, 12, 10, 9):
+                _cand = load_font(_sz, bold=True)
+                if dr.textlength(nm, font=_cand) <= W - 12:
+                    _font_used = _cand
+                    tw = dr.textlength(nm, font=_cand)
+                    break
+        def _clamp_x(v):
+            return max(6.0, min(v, max(6.0, W - tw - 6)))
+        cands = [
+            (_clamp_x(x + 14), y - 30),
+            (_clamp_x(x - 14 - tw), y - 30),
+            (_clamp_x(x + 14), y + 18),
+            (_clamp_x(x - 14 - tw), y + 18),
+            (_clamp_x(x - tw / 2.0), y - 52),
+            (_clamp_x(x - tw / 2.0), y + 22),
+        ]
         chosen = None
         for (cx_, cy_) in cands:
-            bb = dr.textbbox((cx_, cy_), nm, font=font)
+            bb = dr.textbbox((cx_, cy_), nm, font=_font_used)
             bb = (bb[0] - 4, bb[1] - 4, bb[2] + 4, bb[3] + 4)   # 白フチ分
             if any(not (bb[2] < q[0] or bb[0] > q[2]
                         or bb[3] < q[1] or bb[1] > q[3])
-                   for q in list(placed) + list(avoid)):
+                   for q in list(placed) + list(avoid) + _self_boxes):
                 continue
             chosen = (cx_, cy_, bb)
             break
         if chosen is None:
+            # 全候補がマーカーと重なる（狭い span で名札幅 > キャンバス等）: 最も
+            # キャンバス内に収まる候補を選び、マーカーを最後に描き直して隠さない。
             cx_, cy_ = cands[0]
-            bb = dr.textbbox((cx_, cy_), nm, font=font)
+            bb = dr.textbbox((cx_, cy_), nm, font=_font_used)
             chosen = (cx_, cy_, (bb[0] - 4, bb[1] - 4, bb[2] + 4, bb[3] + 4))
-        dr.text((chosen[0], chosen[1]), nm, font=font, fill=SAT_LABEL,
+        dr.text((chosen[0], chosen[1]), nm, font=_font_used, fill=SAT_LABEL,
                 stroke_width=3, stroke_fill=(0, 0, 0))
         placed.append(chosen[2])
+    # 名札で覆われたマーカーは最後に描き直す（verify の赤画素が消えない）
+    for nm, (x, y) in pts.items():
+        dr.ellipse([x - 9, y - 9, x + 9, y + 9], fill=SAT_RGB, outline=(255, 255, 255), width=3)
     return pts, placed
 
 
@@ -1329,6 +1349,7 @@ def render(scene, *, span, az0, sky_h, seed=20261010, label="", focus=None, lp=N
                 focus=dict(visible=[n for n, _x, _y, v, _k in focus_labels if v],
                            position_only=[n for n, _x, _y, v, _k in focus_labels if not v]),
                 occl=occl, focus_labels=focus_labels, labels=labels, satellite_px=sat_pts,
+                sat_label_boxes=[{"x0": b[0], "y0": b[1], "x1": b[2], "y1": b[3]} for b in sat_boxes],
                 label_boxes=label_boxes)
     return buf.getvalue(), info
 

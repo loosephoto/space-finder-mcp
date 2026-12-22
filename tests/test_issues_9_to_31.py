@@ -340,8 +340,12 @@ class GroupBWeatherAndObsSheetTests(unittest.TestCase):
         self.assertTrue(any("水蒸気（B08）" in t for t in drawn))
         self.assertFalse(any("赤外（B13）" in t for t in drawn))
         self.assertFalse(any("雲頂が高い" in t for t in drawn))
-        mr_labels = [(xy[1], t) for xy, t in texts if t.startswith("月の出 ")]
-        self.assertEqual(mr_labels, [(214, "月の出 19:08"), (344, "月の出 20:19")])
+        mr_y = [xy[1] for xy, t in texts if t.startswith("月の出 ")]
+        self.assertEqual(len(mr_y), 2)
+        # 見出し帯（_HDR_H の実測分）を避けて描画されること（旧固定値 214/344 は
+        # 見出し帯に重なる配置だったため v0.71.7 で y0+_hdr_h+10 基準へ変更）
+        for y in mr_y:
+            self.assertGreaterEqual(y, 238)
 
         # 当日未明の月の出は今夜・明晩のどちらにも描かない
         texts.clear()

@@ -145,8 +145,10 @@ def _night_row(d, box, hours, label, moon, start, end, night_date=None, k_offset
     （明日の夜）で 24 を足すために使う。戻り値は描いた棒の本数。
     """
     x0, y0, x1, y1 = box
-    px0, py0, px1, py1 = x0 + 78, y0 + 10, x1 - 16, y1 - 26
-    d.text((x0, y0), label, font=load_font(17, True), fill=FG)
+    _hdr_f = load_font(17, True)
+    _hdr_h = _hdr_f.getbbox("あ")[3] + 4
+    px0, py0, px1, py1 = x0 + 78, y0 + _hdr_h + 10, x1 - 16, y1 - 26
+    d.text((x0, y0), label, font=_hdr_f, fill=FG)
     sel = []
     for h in hours:
         hh = int(h["time"][11:13])
@@ -169,13 +171,20 @@ def _night_row(d, box, hours, label, moon, start, end, night_date=None, k_offset
         c = h.get("cloud_cover")
         if c is None:                       # 欠測の時間は棒を作らない（None で TypeError にしない）
             continue
+        try:
+            c = float(c)
+        except (TypeError, ValueError):
+            continue
         bx = px0 + step * (k - start)
         bh = (py1 - py0) * c / 100.0
         col = OKC if c <= 20 else (ACC if c <= 50 else NGC)
         d.rectangle([bx + 1, py1 - bh, bx + step - 2, py1], fill=col)
         if (k - start) % 3 == 0:
             d.text((bx - 4, py1 + 4), "{:02d}".format(k % 24), font=load_font(13), fill=DIM)
-        d.text((bx + 1, py1 - bh - 18), str(c), font=load_font(12, True), fill=col)
+        # 棒の値ラベルは見出し帯（y0..y0+_hdr_h+4）に入り込ませない（実測 2026-12-22:
+        # 「72」が見出し「…→ 翌 06:00」に重なって「96」に読めていた）。
+        _ly = max(y0 + _hdr_h + 6, py1 - bh - 18)
+        d.text((bx + 1, _ly), str(int(c) if float(c).is_integer() else c), font=load_font(12, True), fill=col)
     mr = _moonrise_for_night(moon, night_date) or ""
     if mr:
         hh = int(mr[11:13])
