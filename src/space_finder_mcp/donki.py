@@ -24,7 +24,7 @@ from mcp.types import CallToolResult, TextContent
 
 from . import nasa_budget
 from .cache import TTL_SHORT, ttl_cache, is_error_result
-from .input_utils import as_int, error_brief
+from .input_utils import as_int, as_list, error_brief
 
 # 2026-09-30 の移転後のベース（末尾は `/get`。呼び出し側が `/{endpoint}` を足す）
 DONKI = "https://ccmc.gsfc.nasa.gov/DONKI-API/get"

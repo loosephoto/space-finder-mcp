@@ -139,5 +139,106 @@ class ParallelFetchAndSessionTests(unittest.TestCase):
         self.assertIn("5", res.content[0].text)
 
 
+class GstParseTests(unittest.TestCase):
+    """GST（地磁気嵐）の _parse_gst が実際に実行される経路の回帰テスト。
+
+    v0.71.5 で `as_list` の import が欠けたまま `_parse_gst` が呼ばれ、
+    `space_weather(kind="gst")` が NameError で失敗していた。
+    """
+
+    def setUp(self):
+        from space_finder_mcp import donki
+        donki._get_cached.cache_clear()
+        donki.space_weather.cache_clear()
+
+    def tearDown(self):
+        from space_finder_mcp import donki
+        donki._get_cached.cache_clear()
+        donki.space_weather.cache_clear()
+
+    def test_gst_returns_max_kp_without_exception(self):
+        """allKpIndex に kpIndex 付き辞書リストを返すモックで例外なく Kp 最大値を返すこと。"""
+        from space_finder_mcp import donki
+
+        records = [
+            {
+                "gstID": "2026-11-06T10:00:00-GST-001",
+                "startTime": "2026-11-06T10:00:00Z",
+                "allKpIndex": [
+                    {"observedTime": "2026-11-06T10:00:00Z", "kpIndex": 3},
+                    {"observedTime": "2026-11-06T13:00:00Z", "kpIndex": 7},
+                    {"observedTime": "2026-11-06T16:00:00Z", "kpIndex": 5},
+                ],
+            },
+        ]
+        with mock.patch.object(donki, "_get_cached", return_value=records):
+            res = donki.space_weather(kind="gst", limit=3)
+
+        sc = res.structuredContent
+        self.assertNotIn("error", sc)
+        rows = sc["data"]["地磁気嵐"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], "2026-11-06T10:00:00-GST-001")
+        self.assertEqual(rows[0]["max_kp"], 7)
+        self.assertEqual(rows[0]["kp_level"], "磁気嵐(強)")
+        self.assertEqual(len(rows[0]["kp_series"]), 3)
+        self.assertIn("Kp最大 7", res.content[0].text)
+
+    def test_gst_tolerates_null_and_non_dict_kp_items(self):
+        """allKpIndex が null / 非 dict 要素混じり / 非数値 kpIndex でも落ちないこと。"""
+        from space_finder_mcp import donki
+
+        records = [
+            {
+                "gstID": "gst-null",
+                "startTime": "2026-11-07T00:00:00Z",
+                "allKpIndex": None,
+            },
+            {
+                "gstID": "gst-mixed",
+                "startTime": "2026-11-06T00:00:00Z",
+                "allKpIndex": [
+                    "bad",
+                    None,
+                    {"observedTime": "2026-11-06T03:00:00Z", "kpIndex": "?"},
+                    {"observedTime": "2026-11-06T06:00:00Z", "kpIndex": 5},
+                ],
+            },
+        ]
+        with mock.patch.object(donki, "_get_cached", return_value=records):
+            res = donki.space_weather(kind="gst", limit=3)
+
+        sc = res.structuredContent
+        self.assertNotIn("error", sc)
+        rows = sc["data"]["地磁気嵐"]
+        self.assertEqual(len(rows), 2)
+        # 新しい順（startTime 降順）
+        self.assertEqual([r["id"] for r in rows], ["gst-null", "gst-mixed"])
+        self.assertEqual(rows[0]["max_kp"], 0)
+        self.assertEqual(rows[0]["kp_series"], [])
+        self.assertEqual(rows[1]["max_kp"], 5)
+        self.assertEqual(len(rows[1]["kp_series"]), 2)
+
+    def test_all_with_gst_record_has_no_category_error(self):
+        """kind='all' でも GST の解析エラーが errors に出ないこと。"""
+        from space_finder_mcp import donki
+
+        def fake_get_cached(endpoint, start_date=None, end_date=None):
+            if endpoint == "GST":
+                return [{
+                    "gstID": "gst-1",
+                    "startTime": "2026-11-06T10:00:00Z",
+                    "allKpIndex": [{"observedTime": "2026-11-06T10:00:00Z", "kpIndex": 6}],
+                }]
+            return []
+
+        with mock.patch.object(donki, "_get_cached", side_effect=fake_get_cached):
+            res = donki.space_weather(kind="all")
+
+        sc = res.structuredContent
+        self.assertEqual(sc["errors"], [])
+        self.assertEqual(sc["data"]["地磁気嵐"][0]["max_kp"], 6)
+
+
 if __name__ == "__main__":
     unittest.main()
