@@ -55,9 +55,15 @@ def _gfz_default_window():
 
 
 def _gfz_kp(index: str, start: Optional[str], end: Optional[str], limit: int) -> CallToolResult:
-    idx = str(index or "Kp").strip()
-    if idx not in GFZ_INDICES:
-        idx = "Kp"
+    raw_idx = str(index or "Kp").strip() or "Kp"
+    idx = {n.lower(): n for n in GFZ_INDICES}.get(raw_idx.lower())
+    if idx is None:
+        return CallToolResult(
+            content=[TextContent(type="text", text="未知の指数 '{}' です。指定可: {}".format(
+                raw_idx[:40], ", ".join(GFZ_INDICES)))],
+            structuredContent={"error": "unknown index", "source": "gfz_kp",
+                               "index": raw_idx[:40], "valid": list(GFZ_INDICES)},
+        )
     st = str(start or "").strip() or _gfz_default_window()[0]
     en = str(end or "").strip() or _gfz_default_window()[1]
     try:

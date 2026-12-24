@@ -2182,6 +2182,131 @@ class ToolSchemaTypeTests(unittest.TestCase):
         self.assertEqual(row2["net_precision"]["name"], "Minute")
 
 
+class SpaceWeatherSwpcAuditTests(unittest.TestCase):
+    """SWPC 宇宙天気（磁気嵐・太陽嵐）の監査で見つけた不具合の回帰テスト。"""
+
+    def setUp(self):
+        from space_finder_mcp import swpc
+        swpc.fetch_all.cache_clear()
+        swpc.fetch_forecast.cache_clear()
+
+    def tearDown(self):
+        from space_finder_mcp import swpc
+        swpc.fetch_all.cache_clear()
+        swpc.fetch_forecast.cache_clear()
+
+    @staticmethod
+    def _now_payloads(path):
+        if path == "/products/noaa-scales.json":
+            cell = {"Scale": "0", "Text": "none"}
+            return {"0": {"R": cell, "S": cell, "G": cell}}
+        if path == "/json/planetary_k_index_1m.json":
+            return [{"time_tag": "2026-12-24T07:00:00", "estimated_kp": 2.33, "kp_index": 2}]
+        if path == "/json/goes/primary/xrays-6-hour.json":
+            return [{"energy": "0.1-0.8nm", "flux": 2e-7, "time_tag": "2026-12-24T07:00:00Z"}]
+        if path == "/json/rtsw/rtsw_wind_1m.json":
+            return [{"time_tag": "2026-12-24T07:00:00", "proton_speed": 400.0, "proton_density": 3.0}]
+        if path == "/json/rtsw/rtsw_mag_1m.json":
+            return [{"time_tag": "2026-12-24T07:00:00", "bt": 5.0, "bz_gsm": 1.0}]
+        if path == "/json/goes/primary/integral-protons-1-day.json":
+            return [{"energy": ">=10 MeV", "flux": 1.0, "time_tag": "2026-12-24T07:00:00Z"}]
+        if path == "/json/solar-cycle/observed-solar-cycle-indices.json":
+            return [{"time-tag": "2026-11", "ssn": 60.0, "f10.7": 100.0}, {"time-tag": "2026-12", "ssn": 61.0, "f10.7": 101.0}]
+        return []
+
+    def test_partial_failure_is_not_cached(self):
+        """1項目失敗の結果を保存せず、次の呼び出しで再取得すること。"""
+        from space_finder_mcp import swpc
+        calls = {"wind": 0}
+
+        def bad(path):
+            if path == "/json/rtsw/rtsw_wind_1m.json":
+                calls["wind"] += 1
+                raise RuntimeError("boom")
+            return self._now_payloads(path)
+
+        with mock.patch.object(swpc, "_get_json", bad):
+            swpc.fetch_all.cache_clear()
+            d1 = swpc.fetch_all()
+            self.assertEqual(swpc.fetch_all.cache_info()["entries"], 0)
+        self.assertTrue(d1["failed"])
+        with mock.patch.object(swpc, "_get_json", self._now_payloads):
+            d2 = swpc.fetch_all()
+        self.assertEqual(d2["failed"], [])
+        self.assertEqual(calls["wind"], 1)
+        self.assertEqual(swpc.fetch_all.cache_info()["entries"], 1)
+
+    def test_partial_forecast_failure_is_not_cached(self):
+        from space_finder_mcp import swpc
+
+        def ok(path):
+            if path == "/json/solar_probabilities.json":
+                return [{"date": "2026-12-23T00:00:00",
+                         "c_class_1_day": 25, "c_class_2_day": 20, "c_class_3_day": 15,
+                         "m_class_1_day": 5, "m_class_2_day": 5, "m_class_3_day": 5,
+                         "x_class_1_day": 1, "x_class_2_day": 1, "x_class_3_day": 1,
+                         "10mev_protons_1_day": 1, "10mev_protons_2_day": 1, "10mev_protons_3_day": 1,
+                         "polar_cap_absorption": "green"}]
+            if path == "/json/solar_regions.json":
+                return [{"observed_date": "2026-12-24", "region": 4597, "location": "S09E65",
+                         "area": 60, "spot_class": "Cao", "mag_class": "B", "number_spots": 2,
+                         "c_flare_probability": 20, "m_flare_probability": 5, "x_flare_probability": 1,
+                         "proton_probability": 1, "c_xray_events": 0, "m_xray_events": 0}]
+            return []
+
+        text_ok = lambda path: ":Issued: 2026 Dec 24 0035 UTC\n"
+
+        def bad(path):
+            if path == "/json/solar_probabilities.json":
+                raise RuntimeError("boom")
+            return ok(path)
+
+        with mock.patch.object(swpc, "_get_json", bad), mock.patch.object(swpc, "_get_text", text_ok):
+            swpc.fetch_forecast.cache_clear()
+            f1 = swpc.fetch_forecast()
+            self.assertEqual(swpc.fetch_forecast.cache_info()["entries"], 0)
+        self.assertTrue(f1["failed"])
+        with mock.patch.object(swpc, "_get_json", ok), mock.patch.object(swpc, "_get_text", text_ok):
+            f2 = swpc.fetch_forecast()
+        self.assertEqual(f2["failed"], [])
+        self.assertEqual(swpc.fetch_forecast.cache_info()["entries"], 1)
+
+    def test_kp_uses_estimated_thirds(self):
+        """Kp は estimated_kp（1/3 刻み）を使い、整数丸めの kp_index で潰さない。"""
+        from space_finder_mcp import swpc
+        rows = [{"time_tag": "2026-12-24T07:00:00", "estimated_kp": 4.67, "kp_index": 5},
+                {"time_tag": "2026-12-24T07:01:00", "estimated_kp": 5.67, "kp_index": 6}]
+
+        def fake(path):
+            if path == "/json/planetary_k_index_1m.json":
+                return rows
+            return []
+
+        with mock.patch.object(swpc, "_get_json", fake):
+            data = swpc.fetch_all.__wrapped__()
+        kp = data["sections"]["kp"]
+        self.assertAlmostEqual(kp["current"], 5.67)
+        self.assertAlmostEqual(kp["max_3h"], 5.67)
+        lines = swpc._sec_lines("kp", kp)
+        self.assertIn("現在 Kp 5.67", lines[1])
+
+    def test_advice_reports_g_scale_and_peak_kp(self):
+        """進行中の嵐で G スケールと直近3時間の Kp 最大を併記する（1分値だけにしない）。"""
+        from space_finder_mcp import swpc
+        sections = {"kp": {"current": 4.33, "max_3h": 5.67, "time_tag": "t"},
+                    "scales": {"current": {"G": {"scale": "2"}}, "forecast": {}}}
+        txt = swpc._advice(sections)
+        self.assertIn("NOAA スケール G2", txt)
+        self.assertIn("Kp 5.67", txt)
+
+    def test_advice_malformed_forecast_scale_does_not_raise(self):
+        from space_finder_mcp import swpc
+        txt = swpc._advice({"kp": {"current": 1},
+                            "scales": {"current": {"G": {"scale": "0"}},
+                                       "forecast": {"1": {"G": {"scale": "abc"}}}}})
+        self.assertIsInstance(txt, str)
+
+
 def _de421_available():
     return os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", "."),
                                       "Temp", "skyfield_data", "de421.bsp"))

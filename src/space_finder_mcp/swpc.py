@@ -109,7 +109,8 @@ def _within_hours(time_tag: str, hours: float, now=None) -> bool:
     return 0 <= delta <= hours * 3600.0
 
 
-@ttl_cache(TTL_SHORT, maxsize=4, skip_if=lambda d: not (d or {}).get("sections"))
+@ttl_cache(TTL_SHORT, maxsize=4,
+           skip_if=lambda d: not (d or {}).get("sections") or bool((d or {}).get("failed")))
 def fetch_all() -> dict:
     """SWPC の各項目を取得して1つにまとめる。
 
@@ -140,11 +141,24 @@ def fetch_all() -> dict:
 
     def kp():
         rows = _get_json("/json/planetary_k_index_1m.json")
-        vals = [(r.get("time_tag"), r.get("kp_index")) for r in rows
-                if r.get("kp_index") is not None]
+        if not isinstance(rows, list):
+            raise ValueError("Kp の応答が配列ではありません")
+
+        def _kp_of(r):
+            # Kp は 1/3 刻み。整数丸めの kp_index ではなく estimated_kp を使う
+            v = r.get("estimated_kp")
+            if v is None:
+                v = r.get("kp_index")
+            try:
+                return float(v) if v is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        vals = [(r.get("time_tag"), _kp_of(r)) for r in rows
+                if isinstance(r, dict) and _kp_of(r) is not None]
         if not vals:
             raise ValueError("Kp の行が空")
-        vals.sort(key=lambda x: x[0])
+        vals.sort(key=lambda x: str(x[0] or ""))
         last3 = [v for ts, v in vals if _within_hours(ts, 3)]
         last24 = [v for ts, v in vals if _within_hours(ts, 24)]
         return {"time_tag": vals[-1][0], "current": vals[-1][1],
@@ -245,6 +259,15 @@ _SECTIONS_BY_KIND = {
 }
 
 
+def _kp_text(v) -> str:
+    """Kp（1/3 刻み: 4.33 / 5.67 等）を短く表示する。"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    return "{:.2f}".format(f).rstrip("0").rstrip(".")
+
+
 def _r3(v) -> str:
     """小さい値（陽子フラックス等）を読みやすく丸める。"""
     try:
@@ -276,7 +299,8 @@ def _sec_lines(key: str, sec: dict) -> list:
     if key == "kp":
         return ["### 地磁気活動（Kp 指数）",
                 "- 現在 Kp {}（{} UTC）／ 3時間最大 {} ／ 24時間最大 {}".format(
-                    sec.get("current"), sec.get("time_tag"), sec.get("max_3h"), sec.get("max_24h"))]
+                    _kp_text(sec.get("current")), sec.get("time_tag"),
+                    _kp_text(sec.get("max_3h")), _kp_text(sec.get("max_24h")))]
     if key == "xray":
         cls = str(sec.get("latest_class") or "?")
         return ["### 太陽フレア（GOES X線 0.1–0.8nm）",
@@ -334,14 +358,26 @@ def _sec_lines(key: str, sec: dict) -> list:
 
 def _advice(sections: dict) -> str:
     """現在値・予測値から助言文を組み立てる（手書きの固定文にしない）。"""
-    kp_raw = (sections.get("kp") or {}).get("current") or 0
-    kp = as_float(kp_raw, 0.0)        # 非数値（"abc" 等）でも例外を漏らさない
+    kp_d = sections.get("kp") or {}
+    kp_cur = as_float(kp_d.get("current"), 0.0)   # 非数値（"abc" 等）でも例外を漏らさない
+    kp_peak = as_float(kp_d.get("max_3h"), kp_cur)
     cur_g = str((((sections.get("scales") or {}).get("current") or {}).get("G") or {}).get("scale") or "0")
     fc = ((sections.get("scales") or {}).get("forecast") or {})
-    g_max = max([int(str(((b.get("G") or {}).get("scale") or 0))) for b in fc.values()] or [0])
-    if cur_g not in ("0", "None", "") or kp >= 5:
-        return ("地磁気嵐が進行中です（Kp {}）。高緯度ではオーロラ、衛星運用・GNSS 測位・"
-                "短波通信に軽微な影響が出ることがあります。".format(kp_raw))
+
+    def _g_int(block):
+        try:
+            return int(float(((block or {}).get("G") or {}).get("scale") or 0))
+        except (TypeError, ValueError, AttributeError):
+            return 0
+
+    g_max = max([_g_int(b) for b in fc.values()] or [0])
+    if cur_g not in ("0", "None", "") or kp_cur >= 5:
+        # G スケール（現在の嵐の段階）と直近3時間の Kp 最大を示す。1分値の current だけを
+        # 引くと、G2 進行中なのに「Kp 4」と書くように見えて表示と食い違う。
+        lvl = "NOAA スケール G{}・".format(cur_g) if cur_g not in ("0", "None", "") else ""
+        shown = kp_peak if kp_peak else kp_cur
+        return ("地磁気嵐が進行中です（{}Kp {}）。高緯度ではオーロラ、衛星運用・GNSS 測位・"
+                "短波通信に軽微な影響が出ることがあります。".format(lvl, _kp_text(shown)))
     if g_max >= 1:
         return ("現在は静穏ですが、今後1〜3日に G{}（{}）の地磁気嵐が予測されています。"
                 "高緯度域の観測・衛星運用は該当時間帯の変動に注意してください。".format(
@@ -494,7 +530,8 @@ def _parse_forecast_text(raw: str) -> dict:
     }
 
 
-@ttl_cache(TTL_FORECAST, maxsize=4, skip_if=lambda d: not (d or {}).get("sections"))
+@ttl_cache(TTL_FORECAST, maxsize=4,
+           skip_if=lambda d: not (d or {}).get("sections") or bool((d or {}).get("failed")))
 def fetch_forecast() -> dict:
     """SWPC の予報プロダクト（発生確率・活動領域・3日予報）を取得して1つにまとめる。
 

@@ -49,6 +49,17 @@ class ExtraArchivesTests(unittest.TestCase):
             r = self.E.extra_archives(source="gfz_kp", limit=1)
         self.assertEqual(r.structuredContent["total"], 1)
 
+    def test_gfz_unknown_index_is_error_not_silent_kp(self):
+        """未知の指数は黙って Kp にせずエラー結果にする（大小文字は正規名へ寄せる）。"""
+        with mock.patch.object(requests, "get") as m:
+            r = self.E.extra_archives(source="gfz_kp", index="XYZ", limit=2)
+        self.assertEqual(r.structuredContent["error"], "unknown index")
+        self.assertEqual(m.call_count, 0)
+        payload = {"datetime": ["2026-12-24T00:00:00Z"], "Hp30": [1.0]}
+        with mock.patch.object(requests, "get", lambda *a, **k: _FakeResp(payload)):
+            r2 = self.E.extra_archives(source="gfz_kp", index="hp30", limit=1)
+        self.assertEqual(r2.structuredContent["index"], "Hp30")
+
     def test_sdss_and_sql_guard(self):
         bad = self.E.extra_archives(source="sdss", query="DROP TABLE PhotoObj")
         self.assertEqual(bad.structuredContent["error"], "invalid sql")

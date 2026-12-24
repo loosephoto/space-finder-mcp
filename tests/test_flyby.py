@@ -372,5 +372,23 @@ class FlybyRenderTests(unittest.TestCase):
         self.assertEqual(self.calls["view_key"], "europa")
 
 
+class TrackPickPointsTests(unittest.TestCase):
+    """軌道ポリライン検証はマーカー円・ラベル箱の下の代表点を除外する。"""
+
+    def test_excludes_marker_disc_and_label_rect(self):
+        pts = [(100.0, 100.0), (300.0, 100.0), (50.0, 50.0), (200.0, 60.0)]
+        out = pm._track_pick_points(pts, 100.0, 100.0, 20.0, (250, 40, 100, 50))
+        self.assertEqual(out, [(300.0, 100.0), (50.0, 50.0), (200.0, 60.0)])
+
+    def test_excludes_label_only_points_and_keeps_outside(self):
+        out = pm._track_pick_points([(260.0, 50.0), (120.0, 200.0), (350.0, 50.0)],
+                                    0.0, 0.0, 5.0, (250, 40, 100, 50))
+        self.assertEqual(out, [(120.0, 200.0)])
+
+    def test_keeps_points_just_outside_marker(self):
+        out = pm._track_pick_points([(125.0, 100.0)], 100.0, 100.0, 20.0, (0, 0, 1, 1))
+        self.assertEqual(out, [(125.0, 100.0)])
+
+
 if __name__ == "__main__":
     unittest.main()

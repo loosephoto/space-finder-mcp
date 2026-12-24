@@ -1702,6 +1702,25 @@ def _orbit3d_result(body_cfg, trail3d, cur, *, ja, en="", when_str="", cam=None,
     )
 
 
+def _track_pick_points(track_samples, cx, cy, mark_r, label_rect):
+    """軌道ポリライン検証の代表点からマーカー円・ラベル箱に覆われる点を除く。
+
+    マーカーとそのラベルは線の上に描くので、その下の点にオレンジ画素が無いのは
+    正しい。除外しないと表示範囲内の代表点が少ない時刻に 1 点がマーカー下へ
+    入っただけで verify.ok=False になる（実測: 2026-12-24 08:36:49Z の LRO で
+    checked=2・hits=1、外れ点はマーカー中心 (450,832) の画素）。
+    """
+    lx, ly, lw, lh = label_rect
+    out = []
+    for p in track_samples:
+        if (p[0] - cx) ** 2 + (p[1] - cy) ** 2 <= (mark_r + 3) ** 2:
+            continue
+        if lx - 2 <= p[0] <= lx + lw + 2 and ly - 2 <= p[1] <= ly + lh + 2:
+            continue
+        out.append(p)
+    return out
+
+
 def planetary_orbiter_track(body: str = "moon", orbiter: str = "lro",
                             when: Optional[str] = None,
                             minutes: int = 90, step: Optional[float] = None,
@@ -2140,11 +2159,14 @@ def planetary_orbiter_track(body: str = "moon", orbiter: str = "lro",
     if track_samples and len({(round(p[0]), round(p[1])) for p in track_samples}) >= 2:
         # 退化ポリライン（全点が同一画素に潰れる＝線が描けない）は検査しない
         _picks = track_samples[::max(1, len(track_samples) // 60)][:60]
-        _hits = sum(1 for p in _picks if pixel_near(img, p, (255, 140, 0), tol=60, r=3) > 0)
-        mv["track"] = {"checked": len(_picks), "hits": _hits,
-                       "ok": bool(_picks) and _hits >= 0.6 * len(_picks)}
-        if not mv["track"]["ok"]:
-            mv["ok"] = False
+        # マーカー円とラベル箱は線の上に描くので、その下の代表点は除外する
+        _picks = _track_pick_points(_picks, cx, cy, r, (lx, ly, lab_w, lab_h))
+        if _picks:
+            _hits = sum(1 for p in _picks if pixel_near(img, p, (255, 140, 0), tol=60, r=3) > 0)
+            mv["track"] = {"checked": len(_picks), "hits": _hits,
+                           "ok": _hits >= 0.6 * len(_picks)}
+            if not mv["track"]["ok"]:
+                mv["ok"] = False
     fig = figure_payload(
         kind="ground_track_map",
         title=f"{ja} の{body_cfg['ja']}面位置（{body_cfg['attrib']}）",
