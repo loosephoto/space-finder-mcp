@@ -84,10 +84,33 @@ _KP_LEVEL = {
 
 
 def _kp_label(kp: float) -> str:
+    """Kp 値（1/3 刻み: 5.67 等）を日本語の水準にする。
+
+    Kp は 0.33/0.67 刻みで来るため整数の閉区間だけでは隙間に入って空文字に
+    なっていた（実測: DONKI の GST が Kp最大 5.67 のときラベルが消えた）。
+    NOAA の kp_index と同じく整数へ四捨五入してから区分を引く。
+    """
+    try:
+        k = int(float(kp) + 0.5)
+    except (TypeError, ValueError, OverflowError):
+        return ""
     for (lo, hi), lab in _KP_LEVEL.items():
-        if lo <= kp <= hi:
+        if lo <= k <= hi:
             return lab
     return ""
+
+
+def _parse_ymd(value) -> Optional[datetime.date]:
+    """YYYY-MM-DD 形式の実在する日付なら date を返す（それ以外は None）。"""
+    s = str(value).strip() if value not in (None, "") else ""
+    parts = s.split("-")
+    if (len(parts) != 3 or [len(p) for p in parts] != [4, 2, 2]
+            or not all(p.isascii() and p.isdigit() for p in parts)):
+        return None
+    try:
+        return datetime.date(int(parts[0]), int(parts[1]), int(parts[2]))
+    except ValueError:
+        return None
 
 
 def _num(v):
@@ -204,11 +227,34 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
                 structuredContent={"error": "forecast failed", "kind": kind,
                                    "detail": str(e)[:200]},
             )
+    # 日付は実在する YYYY-MM-DD を要求する（不正日付は DONKI が 200 で既定窓の
+    # データを返し、structuredContent が取得していない窓を名乗る。逆転期間は
+    # 400 → SWPC フォールバックで DONKI 障害と誤表示になる）。
+    start_s = str(start_date).strip() if start_date not in (None, "") else None
+    end_s = str(end_date).strip() if end_date not in (None, "") else None
+    start_d = _parse_ymd(start_s) if start_s is not None else None
+    end_d = _parse_ymd(end_s) if end_s is not None else None
+    for _label, _raw, _parsed in (("start_date", start_s, start_d), ("end_date", end_s, end_d)):
+        if _raw is not None and _parsed is None:
+            return CallToolResult(
+                content=[TextContent(type="text",
+                                     text=("{} は YYYY-MM-DD 形式の実在する日付で指定してください"
+                                           "（受け取った値: {}）").format(_label, _raw[:40]))],
+                structuredContent={"error": "bad date", _label: _raw[:40]},
+            )
+    if start_d and end_d and start_d > end_d:
+        return CallToolResult(
+            content=[TextContent(type="text",
+                                 text="start_date（{}）が end_date（{}）より後です。".format(
+                                     start_d.isoformat(), end_d.isoformat()))],
+            structuredContent={"error": "bad date", "start_date": start_d.isoformat(),
+                               "end_date": end_d.isoformat()},
+        )
     params = {}
-    if start_date:
-        params["startDate"] = start_date
-    if end_date:
-        params["endDate"] = end_date
+    if start_s:
+        params["startDate"] = start_s
+    if end_s:
+        params["endDate"] = end_s
 
     result_map = {}  # カテゴリ -> 表示行リスト
     result_json = {}
@@ -226,18 +272,26 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
             # 行データの型異常（classType が数値等）で例外を漏らさず、そのカテゴリを失敗として報告する
             return label, None, None, "{}: {}".format(label, error_brief(e))
 
+    def _str(v):
+        """文字列以外（None・数値等）を行に埋め込まないための正規化。"""
+        return v if isinstance(v, str) else ""
+
+    def _dicts(v):
+        """dict のリストだけを取り出す（null・非 list・非 dict 要素で落とさない）。"""
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
     def _parse_flare(data, lim):
         rows, jrows = [], []
         for r in _newest(data, lim, _TIME_KEY["FLR"]):
-            ct = r.get("classType", "?")
-            if not isinstance(ct, str):
-                ct = str(ct)
+            ct = r.get("classType")
+            ct = str(ct) if ct not in (None, "") else "?"
             cls = ct[0] if ct and ct[0] in "ABCMX" else "?"
             desc = _FLARE_CLASS.get(cls, "")
-            _bt = r.get("beginTime") if isinstance(r.get("beginTime"), str) else ""
+            _bt = _str(r.get("beginTime"))
             row = f"- **{ct}** フレア  開始 {_bt[:16].replace('T',' ')}  "
-            if r.get("sourceLocation"):
-                row += f"位置 {r['sourceLocation']}  "
+            _loc = _str(r.get("sourceLocation"))
+            if _loc:
+                row += f"位置 {_loc}  "
             row += f"({desc})" if desc else ""
             rows.append(row)
             jrows.append({"id": r.get("flrID"), "class": ct,
@@ -255,15 +309,17 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
                 speed = float(speed_raw) if speed_raw is not None else None
             except (TypeError, ValueError):
                 speed = None
-            row = f"- CME  開始 {r.get('startTime','')[:16].replace('T',' ')}"
-            if r.get("sourceLocation"):
-                row += f"  太陽面位置 {r['sourceLocation']}"
+            _st = _str(r.get("startTime"))
+            row = f"- CME  開始 {_st[:16].replace('T',' ')}"
+            _loc = _str(r.get("sourceLocation"))
+            if _loc:
+                row += f"  太陽面位置 {_loc}"
             if speed is not None:
                 row += f"  速度 {speed:.0f} km/s"
             rows.append(row)
             jrows.append({"id": r.get("activityID"), "start": r.get("startTime"),
                           "source": r.get("sourceLocation"), "speed_km_s": speed,
-                          "instruments": [i.get("displayName") for i in r.get("instruments", [])]})
+                          "instruments": [i.get("displayName") for i in _dicts(r.get("instruments"))]})
         return rows, jrows
 
     def _parse_gst(data, lim):
@@ -273,7 +329,8 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
             kp_list = [k for k in kp_list if isinstance(k, dict)]
             max_kp = max((_num(k.get("kpIndex")) for k in kp_list), default=0)
             lab = _kp_label(max_kp)
-            row = f"- 地磁気嵐  開始 {r.get('startTime','')[:16].replace('T',' ')}  Kp最大 {max_kp}"
+            _st = _str(r.get("startTime"))
+            row = f"- 地磁気嵐  開始 {_st[:16].replace('T',' ')}  Kp最大 {max_kp}"
             row += f"（{lab}）" if lab else ""
             rows.append(row)
             jrows.append({"id": r.get("gstID"), "start": r.get("startTime"),
@@ -284,23 +341,29 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
     def _parse_sep(data, lim):
         rows, jrows = [], []
         for r in _newest(data, lim, _TIME_KEY["SEP"]):
-            ev = r.get("eventTime") if isinstance(r.get("eventTime"), str) else ""
+            ev = _str(r.get("eventTime"))
+            _inst = _dicts(r.get("instruments"))
             row = f"- 太陽粒子現象  発生 {ev[:16].replace('T',' ')}  "
-            if r.get("instruments"):
-                row += "(" + ", ".join(i.get("displayName") for i in r["instruments"][:2]) + ")"
+            if _inst:
+                row += "(" + ", ".join(str(i.get("displayName") or "?") for i in _inst[:2]) + ")"
             rows.append(row)
             jrows.append({"id": r.get("sepID"), "event_time": ev,
-                          "instruments": [i.get("displayName") for i in r.get("instruments", [])],
-                          "linked_events": [e.get("activityID") for e in r.get("linkedEvents", [])]})
+                          "instruments": [i.get("displayName") for i in _inst],
+                          "linked_events": [e.get("activityID") for e in _dicts(r.get("linkedEvents"))]})
         return rows, jrows
 
-    # CME だけは日付が必須（無指定は 400）。無指定の側だけ直近30日で埋める
-    # （片方だけ指定されたときは、指定を尊重して欠けた側だけ補う）。
+    # CME だけは日付が必須（無指定は 400）。片方だけ指定されたときは指定側を
+    # 基準に 30 日の窓を作る（start を「今日−30日」で埋めると過去の end_date で
+    # startDate > endDate になり 400 → 誤って SWPC フォールバックしていた）。
     cme_params = dict(params)
-    if not cme_params.get("startDate") or not cme_params.get("endDate"):
-        _d = _default_window()
-        cme_params.setdefault("startDate", _d["startDate"])
-        cme_params.setdefault("endDate", _d["endDate"])
+    if not cme_params.get("endDate"):
+        cme_params["endDate"] = _default_window()["endDate"]
+    if not cme_params.get("startDate"):
+        _end = datetime.date.fromisoformat(cme_params["endDate"])
+        cme_params["startDate"] = (_end - datetime.timedelta(days=CME_DEFAULT_DAYS)).isoformat()
+    if cme_params["startDate"] > cme_params["endDate"]:
+        # start_date だけを未来に指定した場合（end を今日で埋めると逆転する）
+        cme_params["endDate"] = cme_params["startDate"]
 
     tasks = []
     if kind in ("all", "flare"):
@@ -370,7 +433,7 @@ def space_weather(kind: str = "all", start_date: Optional[str] = None,
         lines.append("\n🤖 【AIからのインテリジェントアドバイス】宇宙天気は天体観測（オーロラ・電波）や通信・衛星運用に影響します。M級以上のフレアや地磁気嵐が発生している間は、高緯度での短波通信障害や衛星測位誤差が起きやすくなります。")
     return CallToolResult(
         content=[TextContent(type="text", text="\n".join(lines))],
-        structuredContent={"kind": kind, "start": start_date, "end": end_date,
+        structuredContent={"kind": kind, "start": start_s, "end": end_s,
                            "source": "ccmc.gsfc.nasa.gov/DONKI-API", "data": result_json,
                            "errors": errors},
     )

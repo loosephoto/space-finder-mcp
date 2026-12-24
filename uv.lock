@@ -1114,7 +1114,7 @@ wheels = [
 
 [[package]]
 name = "space-finder-mcp"
-version = "0.71.9"
+version = "0.71.10"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },

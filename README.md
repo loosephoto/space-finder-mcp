@@ -133,7 +133,7 @@ Hermes Agent のようなリッチなクライアントは `ImageContent` をそ
 
 ## 📝 更新履歴
 
-各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.71.9](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.71.9)）。
+各バージョンの変更内容は **[GitHub Releases](https://github.com/loosephoto/space-finder-mcp/releases)** に記載しています（最新: [v0.71.10](https://github.com/loosephoto/space-finder-mcp/releases/tag/v0.71.10)）。
 
 **README では履歴を二重管理しません** — 同じ内容を2か所に書くと必ず片方が古くなるため、変更点はリリース時に GitHub Releases の本文へ書きます（手順は [`CLAUDE.md`](CLAUDE.md) の「リリース手順」）。
 
@@ -800,7 +800,7 @@ A: eodashboard_detail("N1_NO2") → 詳細+サムネイル画像
 [NASA DONKI](https://ccmc.gsfc.nasa.gov/DONKI/)（Database Of Notifications, Knowledge, Information）から、太陽活動に伴う宇宙環境の乱れを取得します。天体観測（オーロラ・電波）や通信・衛星運用への影響評価に使えます。
 
 - `kind` で取得対象を選択: `all`（既定）/ `flare`（太陽フレア）/ `cme`（コロナ質量放出）/ `gst`（地磁気嵐）/ `sep`（太陽粒子現象）/ `forecast`（**予報**: フレア発生確率 C/M/X・活動領域別確率・NOAA 3日予報）
-- 期間は `start_date` / `end_date`（YYYY-MM-DD）で指定。**CME はこの2つが必須**で、省略時は直近30日を自動補完します（実測: 移転先で無指定は 400 Bad Request。FLR/GST/SEP は省略可）
+- 期間は `start_date` / `end_date`（YYYY-MM-DD・実在する日付のみ受け付け、不正形式・存在しない暦日・逆転期間はエラー結果）で指定。**CME は DONKI 側でこの2つが必須**で、省略時は直近30日を自動補完します（片方だけ指定時は指定側を基準に30日。実測: 移転先で無指定は 400 Bad Request。FLR/GST/SEP は省略可）
 - 認証: **不要**。2026-09-30 に DONKI の URL が移転し（旧 `api.nasa.gov/DONKI` は 301 で CCMC のお知らせページへ転送される）、新エンドポイント `ccmc.gsfc.nasa.gov/DONKI-API/get` は API キーを受け付けません（実測 `X-Rate-Limit-Remaining: 9999`）。`NASA_API_KEY` は `apod` / `neo_today` のみで使用し、DONKI は `nasa_budget` を通しません（**キーを持たないホストへキーを渡さない**）
 - **フォールバック**: DONKI が障害・URL 変更・JSON でない応答のときは、**認証不要の NOAA SWPC**（`services.swpc.noaa.gov`）へ自動で切り替えます。Kp・NOAAスケール（R/S/G の現在値と1〜3日予測）・GOES X線クラス・**フレアイベント（直近7日・発生時刻と級の内訳）**・太陽風（速度／密度／Bt／Bz）・陽子フラックス・警報・黒点相対数を返し、**どちらの出典で答えたか**を `content` と `structuredContent.source`（`NOAA SWPC` ＋ `fallback: true` ＋ DONKI 側の理由 `nasa_reason`）に明記します。SWPC 側でも取得できなかった項目は `failed` に残します
 - **転送・非 JSON の検知**: 301/302 を追跡した場合と JSON でない応答は**明示的に検知**し、「URL が転送されました（転送先）」／「JSON を返しませんでした（HTTP コード・バイト数・Content-Type）」と分かる文言で失敗させます。追跡先の HTML を `r.json()` に渡すと `Expecting value: line 1 column 1 (char 0)` という原因不明の文言になり、実測で「NASA API の一時的障害」と誤診しました
